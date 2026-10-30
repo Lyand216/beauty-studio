@@ -1,6 +1,11 @@
-import { ARTISTS } from "./data";
+import { ARTISTS, SERVICES } from "./data";
 import { OPEN_DAYS, HOURS_SLOTS, toISODate } from "./format";
 import type { BlockedSlot, Booking, NailArtist, ScheduleSlot } from "./types";
+
+function toMinutes(time: string): number {
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
+}
 
 /**
  * Hash deterministik kecil supaya ketersediaan slot terlihat "hidup"
@@ -15,10 +20,13 @@ function hash(input: string): number {
 }
 
 /** Daftar 14 hari ke depan, tanpa Senin (studio tutup) */
-export function upcomingDates(count = 14): string[] {
+export function upcomingDates(count = 14, includeToday = false): string[] {
   const dates: string[] = [];
   const d = new Date();
   d.setHours(0, 0, 0, 0);
+  if (includeToday && OPEN_DAYS.includes(d.getDay())) {
+    dates.push(toISODate(d));
+  }
   while (dates.length < count) {
     d.setDate(d.getDate() + 1);
     if (OPEN_DAYS.includes(d.getDay())) {
@@ -35,9 +43,9 @@ export function isStudioOpen(dateISO: string): boolean {
 
 /**
  * Buat ScheduleSlots sesuai model data: artist × 14 hari × jam buka.
- * is_booked = dibooking pelanggan ATAU diblokir admin ATAU blok acak
- * deterministik (simulasi studio yang sudah berjalan).
- * Senin (studio tutup): semua slot nonaktif.
+ * is_booked = dibooking pelanggan (mengenai durasi layanan, bukan hanya jam
+ * mulai) ATAU diblokir admin ATAU blok acak deterministik (simulasi studio
+ * yang sudah berjalan). Senin (studio tutup): semua slot nonaktif.
  */
 export function buildSlots(
   dateISO: string,
@@ -45,18 +53,24 @@ export function buildSlots(
   blocked: BlockedSlot[],
 ): ScheduleSlot[] {
   const isOpen = isStudioOpen(dateISO);
+  const durationById = new Map(SERVICES.map((s) => [s.id, s.duration_minutes]));
   const slots: ScheduleSlot[] = [];
   for (const artist of ARTISTS.filter((a) => a.is_active)) {
     for (const time of HOURS_SLOTS) {
       const seed = hash(`${artist.id}|${dateISO}|${time}`);
       const randomBusy = seed % 5 === 0; // ~20% terisi histori
-      const booked = bookings.some(
-        (b) =>
-          b.status !== "cancelled" &&
-          b.booking_date === dateISO &&
-          b.booking_time === time &&
-          (b.artist_id === artist.id),
-      );
+      const booked = bookings.some((b) => {
+        if (b.status === "cancelled") return false;
+        if (b.booking_date !== dateISO || b.artist_id !== artist.id) return false;
+        // Booking menempati [mulai, mulai + durasi); slot tabrak bila cakupan
+        // jam-nya beririsan.
+        const dur = durationById.get(b.service_id) ?? 60;
+        const start = toMinutes(b.booking_time);
+        const end = start + dur;
+        const slotStart = toMinutes(time);
+        const slotEnd = slotStart + 60;
+        return start < slotEnd && slotStart < end;
+      });
       const blockedSlot = blocked.some(
         (b) =>
           b.date === dateISO &&

@@ -446,6 +446,11 @@ export function BookingWizard() {
               <fieldset className="mt-4">
                 <legend className="font-mono text-xs text-ink/60">
                   JAM TERSEDIA — {dateLong(draft.date)}
+                  {draft.artistId === "any"
+                    ? " · semua stilis"
+                    : artist
+                      ? ` · ${artist.name}`
+                      : ""}
                 </legend>
                 <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
                   {slotOptions.map(({ time, free, freeCount }) => (

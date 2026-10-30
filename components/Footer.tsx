@@ -52,6 +52,10 @@ export function Footer() {
 
         <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-paper/15 pt-4 text-xs text-paper/50">
           <p>© {YEAR} {STUDIO.name}</p>
+          <Link href="/artist/login" className="text-paper/50 hover:text-blush">
+            Login Stilis
+          </Link>
+          <span aria-hidden="true">·</span>
           <Link href="/admin" className="text-paper/50 hover:text-blush">
             Akses Admin (demo)
           </Link>

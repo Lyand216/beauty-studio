@@ -149,6 +149,15 @@ export const TESTIMONIALS = [
   },
 ];
 
+/** Kredensial demo login stilis (mock — produksi: auth server-side) */
+export const ARTIST_LOGINS = [
+  { id: "art-larissa", email: "larissa@beautystudio.id", password: "larissa123" },
+  { id: "art-nabila", email: "nabila@beautystudio.id", password: "nabila123" },
+  { id: "art-chika", email: "chika@beautystudio.id", password: "chika123" },
+] as const;
+
+export type ArtistLogin = (typeof ARTIST_LOGINS)[number];
+
 /** Data awal demo (dibuat relatif terhadap hari ini) — dipakai store bagai database seed */
 export function seedBookings(): Booking[] {
   const day = (offset: number) => {

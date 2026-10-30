@@ -75,7 +75,7 @@ export function AdminDashboard() {
   const mounted = useMounted();
   const authorized =
     gateGranted ||
-    (mounted && window.sessionStorage.getItem("manik.admin") === "1");
+    (mounted && window.sessionStorage.getItem("beauty.admin") === "1");
 
   function requireFlash(msg: string) {
     setFlash(msg);
@@ -104,7 +104,7 @@ export function AdminDashboard() {
           onSubmit={(e) => {
             e.preventDefault();
             if (code.trim() === ADMIN_CODE) {
-              window.sessionStorage.setItem("manik.admin", "1");
+              window.sessionStorage.setItem("beauty.admin", "1");
               setGateGranted(true);
             } else {
               setGateError("Kode salah. Coba lagi.");

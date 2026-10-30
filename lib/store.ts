@@ -9,10 +9,10 @@ import type { BlockedSlot, Booking, BookingDraft, Service } from "./types";
  * useSyncExternalStore (tidak lewat state + effect).
  */
 
-const BOOKINGS_KEY = "manik.bookings";
-const BLOCKED_KEY = "manik.blocked";
-const DRAFT_KEY = "manik.draft";
-const SERVICES_KEY = "manik.services";
+const BOOKINGS_KEY = "beauty.bookings";
+const BLOCKED_KEY = "beauty.blocked";
+const DRAFT_KEY = "beauty.draft";
+const SERVICES_KEY = "beauty.services";
 
 const SUBSCRIBERS = new Set<() => void>();
 function subscribe(listener: () => void) {
