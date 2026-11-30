@@ -39,7 +39,7 @@ export function QRPlaceholder({ code }: { code: string }) {
       <rect width={SIZE} height={SIZE} fill="#FFFFFF" />
       {cells.map((c) => {
         const [x, y] = c.split(",").map(Number);
-        return <rect key={c} x={x} y={y} width={1} height={1} fill="#141C2B" />;
+        return <rect key={c} x={x} y={y} width={1} height={1} fill="#1F191D" />;
       })}
     </svg>
   );

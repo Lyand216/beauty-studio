@@ -543,7 +543,7 @@ export function AdminDashboard() {
                 price: 100000,
                 duration_minutes: 60,
                 description: "",
-                swatch: "#234AD9",
+                swatch: "#8C2D52",
                 image_url: "/images/cat-gel-polish.jpg",
               });
             }}
@@ -569,7 +569,7 @@ export function AdminDashboard() {
                   price: Number(editForm.price) || 0,
                   duration_minutes: Number(editForm.duration_minutes) || 30,
                   description: editForm.description ?? "",
-                  swatch: editForm.swatch || "#234AD9",
+                  swatch: editForm.swatch || "#8C2D52",
                   image_url: editForm.image_url || "/images/cat-gel-polish.jpg",
                 };
                 saveService([newService, ...services]);
@@ -825,7 +825,7 @@ function ServiceForm({
           <input
             id="svc-sw"
             type="color"
-            value={form.swatch ?? "#234AD9"}
+            value={form.swatch ?? "#8C2D52"}
             onChange={(e) => onChange({ ...form, swatch: e.target.value })}
             className="mt-1 size-9 cursor-pointer rounded-lg border border-line bg-porcelain p-1"
           />

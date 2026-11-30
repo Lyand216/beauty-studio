@@ -6,16 +6,16 @@
 }
 
 @theme inline {
-  /* Porcelain Atelier Palette — cool ceramic, deep slate navy, glazed cobalt & lacquer plum */
-  --color-porcelain: #f5f7fa;
-  --color-surface: #ffffff;
-  --color-mist: #e8eef6;
-  --color-line: #d7e0ec;
-  --color-navy: #141c2b;
-  --color-cobalt: #234ad9;
-  --color-cobalt-deep: #1937ad;
-  --color-plum: #7a2853;
-  --color-plum-soft: #f6eaf0;
+  /* K/J-Beauty Nail Atelier Palette — Silk Pearl, Espresso Charcoal, Velvet Mulberry Lacquer & Hojicha Sage */
+  --color-porcelain: #fbf9fa; /* Silk Pearl — kanvas mutiara lembut */
+  --color-surface: #ffffff; /* Pure Glaze White */
+  --color-mist: #f3ecf0; /* Soft Peony Syrup — pill & surface halus */
+  --color-line: #e6dce2; /* Mauve Stone hairline border */
+  --color-navy: #1f191d; /* Espresso Plum-Charcoal — teks utama (sumi ink) */
+  --color-cobalt: #8c2d52; /* Velvet Mulberry Lacquer — aksen utama kuteks mewah */
+  --color-cobalt-deep: #6f203f; /* Deep Bordeaux Lacquer — hover/aktif */
+  --color-plum: #4f634c; /* Hojicha Sage — aksen organik J-beauty (DP, promo kedua) */
+  --color-plum-soft: #edf2ec; /* Soft Sage Mist */
 
   --font-display: var(--font-bricolage);
   --font-sans: var(--font-jakarta);
@@ -40,7 +40,7 @@ body {
 
 /* Subtle glossy highlight on lacquer swatch dots */
 .lacquer-dot {
-  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.7), 0 1px 3px rgba(20, 28, 43, 0.14);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.7), 0 1px 3px rgba(31, 25, 29, 0.16);
 }
 
 /* Compositor-only smooth horizontal marquee (transform only, zero layout thrash) */

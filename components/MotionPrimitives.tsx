@@ -156,8 +156,8 @@ const MARQUEE_ITEMS = [
   { label: "Almond Lift Extension", swatch: "#E7D5CB" },
   { label: "Square Glass", swatch: "#D5DFE6" },
   { label: "Bare Cuticle Care", swatch: "#EAE6DF" },
-  { label: "Jl. Riau No. 21 · Bandung", swatch: "#234AD9" },
-  { label: "Selasa–Minggu 10.00–20.00", swatch: "#7A2853" },
+  { label: "Jl. Riau No. 21 · Bandung", swatch: "#8C2D52" },
+  { label: "Selasa–Minggu 10.00–20.00", swatch: "#7C8F78" },
 ];
 
 function MarqueeTrack() {
