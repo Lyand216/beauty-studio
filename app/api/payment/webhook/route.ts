@@ -12,9 +12,10 @@ interface MidtransNotification {
 }
 
 export async function POST(req: Request) {
-  const serverKey = process.env.MIDTRANS_SERVER_KEY;
-  if (!serverKey) {
-    return NextResponse.json({ error: "Missing server key" }, { status: 500 });
+  const signingKey =
+    process.env.MIDTRANS_SIGNATURE_KEY || process.env.MIDTRANS_SERVER_KEY;
+  if (!signingKey) {
+    return NextResponse.json({ error: "Missing signing key" }, { status: 500 });
   }
 
   let body: MidtransNotification;
@@ -25,7 +26,7 @@ export async function POST(req: Request) {
   }
 
   const expectedSig = createHash("sha512")
-    .update(`${body.order_id}${body.status_code}${body.gross_amount}${serverKey}`)
+    .update(`${body.order_id}${body.status_code}${body.gross_amount}${signingKey}`)
     .digest("hex");
 
   if (expectedSig !== body.signature_key) {

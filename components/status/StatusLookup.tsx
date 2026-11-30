@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { CreditCard, Loader2, RefreshCw, Search, XCircle } from "lucide-react";
 import { ARTISTS, SERVICES } from "@/lib/data";
 import { dateLong, rupiah, timeLabel } from "@/lib/format";
@@ -27,6 +27,23 @@ function BookingCard({ booking }: { booking: Booking }) {
   const [openedPay, setOpenedPay] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
+  const midtransClientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY;
+  const isMidtransProd = process.env.NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION === "true";
+
+  useEffect(() => {
+    if (!midtransClientKey || typeof document === "undefined") return;
+    const scriptId = "midtrans-snap-js";
+    if (document.getElementById(scriptId)) return;
+    const script = document.createElement("script");
+    script.id = scriptId;
+    script.src = isMidtransProd
+      ? "https://app.midtrans.com/snap/snap.js"
+      : "https://app.sandbox.midtrans.com/snap/snap.js";
+    script.setAttribute("data-client-key", midtransClientKey);
+    script.async = true;
+    document.body.appendChild(script);
+  }, [midtransClientKey, isMidtransProd]);
+
   async function handlePay() {
     setPayLoading(true);
     setError("");
@@ -44,15 +61,31 @@ function BookingCard({ booking }: { booking: Booking }) {
         }),
       });
       const data = (await res.json()) as {
+        token?: string;
         redirect_url?: string;
         error?: string;
       };
-      if (!res.ok || !data.redirect_url) {
+      if (!res.ok || !data.token) {
         setError(data.error || "Gagal membuka pembayaran Midtrans.");
         return;
       }
       setOpenedPay(true);
-      window.open(data.redirect_url, "_blank", "noopener,noreferrer");
+
+      if (window.snap && midtransClientKey) {
+        window.snap.pay(data.token, {
+          onSuccess: () => {
+            void handleCheckStatus();
+          },
+          onPending: () => {
+            void handleCheckStatus();
+          },
+          onError: () => {
+            setError("Pembayaran gagal atau dibatalkan.");
+          },
+        });
+      } else if (data.redirect_url) {
+        window.open(data.redirect_url, "_blank", "noopener,noreferrer");
+      }
     } catch {
       setError("Tidak dapat terhubung ke server pembayaran.");
     } finally {
