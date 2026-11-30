@@ -431,9 +431,9 @@ export function AdminDashboard() {
             e.preventDefault();
             addBlocked();
           }}
-          className="mt-4 flex flex-wrap items-end gap-3 rounded-2xl border border-line bg-surface p-5"
+          className="mt-4 grid gap-3 rounded-2xl border border-line bg-surface p-5 sm:flex sm:flex-wrap sm:items-end"
         >
-          <div>
+          <div className="w-full sm:w-auto">
             <label htmlFor="blk-tgl" className="block text-xs text-navy/60">
               Tanggal
             </label>
@@ -441,7 +441,7 @@ export function AdminDashboard() {
               id="blk-tgl"
               value={blockDate || dates[0]}
               onChange={(e) => setBlockDate(e.target.value)}
-              className="mt-1 rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy"
+              className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy sm:w-auto"
             >
               {dates.map((iso) => (
                 <option key={iso} value={iso}>
@@ -450,7 +450,7 @@ export function AdminDashboard() {
               ))}
             </select>
           </div>
-          <div>
+          <div className="w-full sm:w-auto">
             <label htmlFor="blk-jam" className="block text-xs text-navy/60">
               Jam
             </label>
@@ -459,7 +459,7 @@ export function AdminDashboard() {
               value={blockTime}
               onChange={(e) => setBlockTime(e.target.value)}
               required
-              className="mt-1 rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy"
+              className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy sm:w-auto"
             >
               <option value="" disabled>
                 pilih jam
@@ -471,7 +471,7 @@ export function AdminDashboard() {
               ))}
             </select>
           </div>
-          <div>
+          <div className="w-full sm:w-auto">
             <label htmlFor="blk-art" className="block text-xs text-navy/60">
               Stilis
             </label>
@@ -479,7 +479,7 @@ export function AdminDashboard() {
               id="blk-art"
               value={blockArtist}
               onChange={(e) => setBlockArtist(e.target.value)}
-              className="mt-1 rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy"
+              className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy sm:w-auto"
             >
               <option value="all">Semua stilis</option>
               {ARTISTS.map((a) => (
@@ -491,7 +491,7 @@ export function AdminDashboard() {
           </div>
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 rounded-full bg-navy px-4 py-2 text-sm font-medium text-surface transition-colors hover:bg-cobalt"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-navy px-4 py-2.5 text-sm font-medium text-surface transition-colors hover:bg-cobalt sm:w-auto sm:py-2"
           >
             <Ban size={14} aria-hidden="true" />
             Blokir slot

@@ -1023,7 +1023,7 @@ export function BookingWizard() {
       {/* Live Sticky Summary Sidebar */}
       <aside
         aria-label="Ringkasan pilihan sementara"
-        className="sticky top-24 rounded-3xl border border-line bg-surface p-6"
+        className="rounded-3xl border border-line bg-surface p-5 sm:p-6 lg:sticky lg:top-24"
       >
         <p className="font-mono text-[11px] uppercase tracking-wider text-cobalt">
           Ringkasan Pilihan

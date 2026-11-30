@@ -33,24 +33,24 @@ export default function HomePage() {
   return (
     <div className="w-full">
       {/* Full-Bleed Split-Viewport Hero with Orchestrated Entrance */}
-      <section className="grid min-h-[calc(100dvh-4rem)] w-full border-b border-line lg:grid-cols-2">
-        <HeroSequence className="flex flex-col justify-between px-5 py-12 sm:px-8 lg:px-12 lg:py-16 xl:px-16">
+      <section className="grid w-full border-b border-line lg:min-h-[calc(100dvh-4rem)] lg:grid-cols-2">
+        <HeroSequence className="flex flex-col justify-between px-5 py-8 sm:px-8 sm:py-12 lg:px-12 lg:py-16 xl:px-16">
           <HeroItem>
-            <p className="font-mono text-xs uppercase tracking-[0.16em] text-navy/55">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-navy/55 sm:text-xs">
               Jl. Riau No. 21, Bandung — Selasa s.d. Minggu
             </p>
           </HeroItem>
 
-          <div className="my-12 lg:my-0">
+          <div className="my-7 sm:my-10 lg:my-0">
             <HeroItem>
-              <h1 className="max-w-xl text-balance font-display text-5xl font-semibold leading-[1.02] tracking-tight text-navy sm:text-6xl xl:text-[4.25rem]">
+              <h1 className="max-w-xl text-balance font-display text-[2.25rem] font-semibold leading-[1.06] tracking-tight text-navy sm:text-5xl lg:text-6xl xl:text-[4.25rem]">
                 Perhiasan paling personal kamu{" "}
                 <span className="text-cobalt">tumbuh sendiri.</span>
               </h1>
             </HeroItem>
 
             <HeroItem>
-              <p className="mt-6 max-w-md text-pretty text-base leading-relaxed text-navy/70">
+              <p className="mt-4 max-w-md text-pretty text-sm leading-relaxed text-navy/70 sm:mt-6 sm:text-base">
                 Pilih desain dan stilis, unggah foto referensi, lalu kunci slot
                 jam kosong secara langsung — tanpa antre dan tanpa chat
                 bolak-balik.
@@ -58,10 +58,10 @@ export default function HomePage() {
             </HeroItem>
 
             <HeroItem>
-              <div className="mt-9 flex flex-wrap items-center gap-3.5">
+              <div className="mt-7 flex flex-col gap-3 sm:mt-9 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5">
                 <Link
                   href="/booking"
-                  className="group inline-flex items-center gap-2 rounded-full bg-cobalt px-7 py-3.5 text-sm font-semibold text-surface transition-all duration-150 hover:bg-cobalt-deep active:scale-[0.98]"
+                  className="group inline-flex w-full items-center justify-center gap-2 rounded-full bg-cobalt px-7 py-3.5 text-sm font-semibold text-surface transition-all duration-150 hover:bg-cobalt-deep active:scale-[0.98] sm:w-auto"
                 >
                   Booking Sekarang
                   <ArrowRight
@@ -72,7 +72,7 @@ export default function HomePage() {
                 </Link>
                 <Link
                   href="/katalog"
-                  className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-7 py-3.5 text-sm font-semibold text-navy transition-all duration-150 hover:border-navy hover:bg-mist active:scale-[0.98]"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-line bg-surface px-7 py-3.5 text-sm font-semibold text-navy transition-all duration-150 hover:border-navy hover:bg-mist active:scale-[0.98] sm:w-auto"
                 >
                   Lihat Katalog
                 </Link>
@@ -81,15 +81,15 @@ export default function HomePage() {
           </div>
 
           <HeroItem>
-            <div className="flex flex-wrap items-center gap-4 border-t border-line pt-5 text-xs text-navy/60">
+            <div className="flex flex-wrap items-center gap-4 border-t border-line pt-4 text-xs text-navy/60 sm:pt-5">
               <span>Gel Polish · French · 3D Art · Extension · Express</span>
             </div>
           </HeroItem>
         </HeroSequence>
 
         {/* Right edge-to-edge editorial photograph */}
-        <div className="relative min-h-[56vh] w-full overflow-hidden bg-mist lg:min-h-full">
-          <HeroPhotoReveal className="relative h-full min-h-[56vh] w-full lg:min-h-full">
+        <div className="relative aspect-[4/5] w-full overflow-hidden bg-mist sm:aspect-[16/11] lg:aspect-auto lg:min-h-full">
+          <HeroPhotoReveal className="relative h-full w-full">
             <Image
               src="/images/hero-nails.jpg"
               alt="Hasil gel polish Aurora Glaze dengan kilau mutiara di Beauty Studio Bandung"
@@ -101,7 +101,7 @@ export default function HomePage() {
           </HeroPhotoReveal>
 
           {/* Signature lacquer quick-book plate */}
-          <HeroPlateReveal className="absolute bottom-6 left-6 right-6 sm:left-auto sm:w-80">
+          <HeroPlateReveal className="absolute bottom-4 left-4 right-4 sm:bottom-6 sm:left-auto sm:right-6 sm:w-80">
             <Link
               href="/booking?layanan=svc-aurora-glaze"
               className="group flex items-center gap-4 rounded-2xl border border-surface/60 bg-surface/92 p-4 shadow-lg backdrop-blur-md transition-colors hover:border-cobalt"
@@ -230,7 +230,7 @@ export default function HomePage() {
             </p>
           </ScrollReveal>
           <ScrollReveal delay={0.1}>
-            <div className="relative aspect-[21/9] w-full overflow-hidden rounded-2xl border border-line bg-mist">
+            <div className="relative aspect-[16/10] w-full overflow-hidden rounded-2xl border border-line bg-mist sm:aspect-[21/9]">
               <Image
                 src="/images/studio-interior.jpg"
                 alt="Interior ruang kerja bersih dan terang di Beauty Studio Bandung"

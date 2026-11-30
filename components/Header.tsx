@@ -104,6 +104,16 @@ export function Header() {
                   </Link>
                 </li>
               ))}
+              <li className="pt-2">
+                <Link
+                  href="/booking"
+                  onClick={() => setOpen(false)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-full bg-cobalt px-4 py-2.5 text-sm font-semibold text-surface"
+                >
+                  Booking Slot
+                  <ArrowUpRight size={15} aria-hidden="true" />
+                </Link>
+              </li>
             </ul>
           </motion.nav>
         )}

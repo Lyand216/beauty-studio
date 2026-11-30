@@ -256,7 +256,9 @@ export function TestimonialCarousel({
             {visible.map((t, i) => (
               <li
                 key={`${t.name}-${i}`}
-                className="flex min-h-52 flex-col justify-between rounded-2xl border border-line bg-surface p-7 transition-colors duration-200 hover:border-cobalt/50"
+                className={`${
+                  i > 0 ? "hidden md:flex" : "flex"
+                } min-h-48 flex-col justify-between rounded-2xl border border-line bg-surface p-6 transition-colors duration-200 hover:border-cobalt/50 sm:min-h-52 sm:p-7`}
               >
                 <blockquote className="text-pretty text-base leading-relaxed text-navy/85">
                   “{t.quote}”

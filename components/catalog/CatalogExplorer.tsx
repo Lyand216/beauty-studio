@@ -45,14 +45,14 @@ export function CatalogExplorer({ services }: { services: Service[] }) {
       <div
         role="group"
         aria-label="Filter kategori"
-        className="flex flex-wrap gap-2"
+        className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-2 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
       >
         <button
           type="button"
           onClick={() => setSelected(null)}
           aria-pressed={selected === null}
           className={cn(
-            "relative rounded-full border px-4 py-2 text-sm font-medium transition-colors duration-150",
+            "relative shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition-colors duration-150",
             selected === null
               ? "border-navy text-surface"
               : "border-line bg-surface text-navy/75 hover:border-navy/30 hover:bg-mist",
@@ -76,7 +76,7 @@ export function CatalogExplorer({ services }: { services: Service[] }) {
               onClick={() => setSelected(isActive ? null : cat)}
               aria-pressed={isActive}
               className={cn(
-                "relative rounded-full border px-4 py-2 text-sm font-medium transition-colors duration-150",
+                "relative shrink-0 rounded-full border px-4 py-2 text-sm font-medium transition-colors duration-150",
                 isActive
                   ? "border-cobalt text-surface"
                   : "border-line bg-surface text-navy/75 hover:border-navy/30 hover:bg-mist",
@@ -143,7 +143,7 @@ export function CatalogExplorer({ services }: { services: Service[] }) {
                     href={`/booking?layanan=${svc.id}`}
                     className="group flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-colors duration-200 hover:border-cobalt"
                   >
-                    <div className="relative aspect-[4/5] w-full overflow-hidden bg-mist">
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-mist sm:aspect-[4/5]">
                       <Image
                         src={imgSrc}
                         alt={`Desain ${svc.name} — ${svc.category}`}

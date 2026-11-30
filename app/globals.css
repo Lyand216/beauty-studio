@@ -22,6 +22,11 @@
   --font-mono: var(--font-jetbrains);
 }
 
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   background: var(--color-porcelain);
   color: var(--color-navy);
