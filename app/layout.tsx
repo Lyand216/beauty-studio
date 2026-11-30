@@ -27,7 +27,7 @@ const jetbrains = JetBrains_Mono({
   display: "swap",
 });
 
-const siteUrl = "https://beauty-studio.demo";
+const siteUrl = "https://beautystudionailart.vercel.app";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
