@@ -385,11 +385,56 @@ export function BookingWizard() {
                 </dd>
               </div>
             </dl>
-            <div className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-porcelain p-4">
-              <QRPlaceholder code={submitted.booking_code} />
-              <p className="text-center font-mono text-[11px] text-navy/55">
-                QRIS demo · scan dengan aplikasi apa pun
-              </p>
+            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-porcelain p-5 text-center">
+              {midtransClientKey ? (
+                submitted.status === "confirmed" ? (
+                  <>
+                    <span className="flex size-12 items-center justify-center rounded-full bg-cobalt/15 text-cobalt">
+                      <CheckCircle2 size={24} aria-hidden="true" />
+                    </span>
+                    <div>
+                      <p className="font-display text-sm font-semibold text-navy">
+                        DP Lunas & Terverifikasi
+                      </p>
+                      <p className="mt-0.5 font-mono text-xs text-navy/60">
+                        {rupiah(submitted.dp_amount)} via Midtrans
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-cobalt">
+                      Pembayaran Instan · Midtrans
+                    </p>
+                    <p className="font-mono text-2xl font-semibold tabular-nums text-navy">
+                      {rupiah(submitted.dp_amount)}
+                    </p>
+                    <p className="text-xs text-navy/60">
+                      QRIS · GoPay · ShopeePay · Virtual Account
+                    </p>
+                    <button
+                      type="button"
+                      disabled={payLoading}
+                      onClick={() => void payWithMidtrans(submitted)}
+                      className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-full bg-cobalt px-5 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep disabled:opacity-60"
+                    >
+                      {payLoading ? (
+                        <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CreditCard size={15} aria-hidden="true" />
+                      )}
+                      {payLoading ? "Membuka Midtrans..." : "Bayar DP Sekarang"}
+                    </button>
+                  </>
+                )
+              ) : (
+                <>
+                  <QRPlaceholder code={submitted.booking_code} />
+                  <p className="text-center font-mono text-[11px] text-navy/55">
+                    QRIS demo · scan dengan aplikasi apa pun
+                  </p>
+                </>
+              )}
             </div>
           </div>
           <div className="px-6 py-5">
@@ -409,7 +454,7 @@ export function BookingWizard() {
             )}
 
             <div className="mt-4 flex flex-wrap gap-3">
-              {submitted.status !== "confirmed" && (
+              {!midtransClientKey && submitted.status !== "confirmed" && (
                 <button
                   type="button"
                   disabled={payLoading}
