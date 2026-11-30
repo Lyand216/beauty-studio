@@ -3,8 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { Menu, X } from "lucide-react";
+import { ArrowUpRight, Menu, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "@/components/BrandLogo";
+import { SILK_EASE } from "@/components/MotionPrimitives";
 
 const NAV = [
   { href: "/", label: "Beranda" },
@@ -18,74 +21,93 @@ export function Header() {
   const [open, setOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-20 border-b border-ink/10 bg-paper/95">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+    <header className="sticky top-0 z-30 w-full border-b border-line bg-porcelain/95 backdrop-blur-md">
+      <div className="flex h-16 w-full items-center justify-between px-5 sm:px-8 lg:px-12 xl:px-16">
         <Link
           href="/"
-          className="font-display text-2xl tracking-normal text-ink"
+          className="group inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-navy transition-colors hover:text-cobalt"
           onClick={() => setOpen(false)}
         >
-          BEAUTY STUDIO
-          <span aria-hidden="true" className="ml-1 inline-block size-2 rounded-full bg-blush align-middle" />
+          <BrandLogo className="transition-transform duration-200 group-hover:scale-105" />
+          <span>BEAUTY STUDIO</span>
         </Link>
 
-        <nav aria-label="Navigasi utama" className="hidden items-center gap-6 md:flex">
-          {NAV.map((item) => (
+        <nav aria-label="Navigasi utama" className="hidden items-center gap-2 md:flex">
+          {NAV.map((item) => {
+            const active = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "relative rounded-full px-4 py-1.5 text-sm font-medium transition-colors duration-150",
+                  active ? "text-cobalt" : "text-navy/70 hover:text-navy",
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="nav-active-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 -z-10 rounded-full bg-mist"
+                  />
+                )}
+                {item.label}
+              </Link>
+            );
+          })}
+          <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.97 }} className="ml-4">
             <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "text-sm transition-colors duration-150 hover:text-blush-deep",
-                pathname === item.href ? "text-blush-deep" : "text-ink/80",
-              )}
+              href="/booking"
+              className="inline-flex items-center gap-1.5 rounded-full bg-navy px-5 py-2 text-sm font-medium text-surface transition-colors duration-150 hover:bg-cobalt"
             >
-              {item.label}
+              Booking Slot
+              <ArrowUpRight size={15} aria-hidden="true" />
             </Link>
-          ))}
-          <Link
-            href="/booking"
-            className="rounded-full bg-ink px-4 py-2 text-sm text-paper transition-colors duration-150 hover:bg-blush-deep"
-          >
-            Booking Sekarang
-          </Link>
+          </motion.div>
         </nav>
 
         <button
           type="button"
-          className="rounded-full p-2 text-ink md:hidden"
+          className="rounded-full border border-line bg-surface p-2 text-navy md:hidden"
           aria-label={open ? "Tutup menu" : "Buka menu"}
           aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          {open ? <X size={20} /> : <Menu size={20} />}
+          {open ? <X size={18} /> : <Menu size={18} />}
         </button>
       </div>
 
-      {open && (
-        <nav
-          aria-label="Navigasi utama"
-          className="border-t border-ink/10 bg-paper px-4 py-3 md:hidden"
-        >
-          <ul className="flex flex-col gap-1">
-            {NAV.map((item) => (
-              <li key={item.href}>
-                <Link
-                  href={item.href}
-                  onClick={() => setOpen(false)}
-                  className={cn(
-                    "block rounded-lg px-3 py-2.5 text-sm",
-                    pathname === item.href
-                      ? "bg-cream text-ink"
-                      : "text-ink/80",
-                  )}
-                >
-                  {item.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      )}
+      <AnimatePresence>
+        {open && (
+          <motion.nav
+            aria-label="Navigasi utama"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: SILK_EASE }}
+            className="border-t border-line bg-surface px-5 py-3 md:hidden"
+          >
+            <ul className="flex flex-col gap-1">
+              {NAV.map((item) => (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    onClick={() => setOpen(false)}
+                    className={cn(
+                      "block rounded-xl px-3.5 py-2.5 text-sm font-medium",
+                      pathname === item.href
+                        ? "bg-mist text-cobalt"
+                        : "text-navy/80 hover:bg-porcelain",
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </motion.nav>
+        )}
+      </AnimatePresence>
     </header>
   );
 }

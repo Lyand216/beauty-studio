@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function ArtistLoginPage() {
   return (
-    <div className="mx-auto flex max-w-6xl justify-center px-4 pb-20 pt-4 sm:px-6">
+    <div className="mx-auto flex max-w-6xl justify-center px-4 pb-20 pt-8 sm:px-6">
       <ArtistLoginForm />
     </div>
   );

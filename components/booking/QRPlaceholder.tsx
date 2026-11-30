@@ -34,12 +34,12 @@ export function QRPlaceholder({ code }: { code: string }) {
       role="img"
       aria-label="Kode QR pembayaran DP (placeholder demo)"
       viewBox={`0 0 ${SIZE} ${SIZE}`}
-      className="size-40 rounded-xl bg-white p-1 shadow-sm"
+      className="size-40 rounded-xl border border-line bg-surface p-2 shadow-2xs"
     >
-      <rect width={SIZE} height={SIZE} fill="#ffffff" />
+      <rect width={SIZE} height={SIZE} fill="#FFFFFF" />
       {cells.map((c) => {
         const [x, y] = c.split(",").map(Number);
-        return <rect key={c} x={x} y={y} width={1} height={1} fill="#2B2B2B" />;
+        return <rect key={c} x={x} y={y} width={1} height={1} fill="#141C2B" />;
       })}
     </svg>
   );

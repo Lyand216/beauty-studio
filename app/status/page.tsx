@@ -9,16 +9,22 @@ export const metadata: Metadata = {
 
 export default function StatusPage() {
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
-      <p className="font-mono text-xs text-camel">RIWAYAT RESERVASI</p>
-      <h1 className="mt-1 text-balance font-display text-4xl text-ink">
-        Cek status booking
-      </h1>
-      <p className="mt-2 text-pretty text-ink/70">
-        Masukkan kode booking (contoh: MNK-8F32) atau nomor WhatsApp yang
-        dipakai saat booking.
-      </p>
-      <StatusLookup />
+    <div className="w-full px-5 py-12 sm:px-8 lg:px-12 xl:px-16">
+      <div className="max-w-2xl">
+        <p className="font-mono text-xs uppercase tracking-wider text-cobalt">
+          Riwayat Reservasi
+        </p>
+        <h1 className="mt-1.5 text-balance font-display text-4xl font-semibold tracking-tight text-navy sm:text-5xl">
+          Cek status booking
+        </h1>
+        <p className="mt-2.5 text-pretty text-sm text-navy/70">
+          Masukkan kode booking (contoh: <span className="font-mono text-navy">MNK-8F32</span>)
+          atau nomor WhatsApp yang dipakai saat reservasi.
+        </p>
+      </div>
+      <div className="max-w-4xl">
+        <StatusLookup />
+      </div>
     </div>
   );
 }

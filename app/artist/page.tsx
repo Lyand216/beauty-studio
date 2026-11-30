@@ -9,14 +9,16 @@ export const metadata: Metadata = {
 
 export default function ArtistPage() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-      <p className="font-mono text-xs text-camel">RUANG STILIS</p>
-      <h1 className="mt-1 text-balance font-display text-4xl text-ink">
+    <div className="w-full px-5 py-12 sm:px-8 lg:px-12 xl:px-16">
+      <p className="font-mono text-xs uppercase tracking-wider text-cobalt">
+        Ruang Stilis
+      </p>
+      <h1 className="mt-1.5 text-balance font-display text-4xl font-semibold tracking-tight text-navy sm:text-5xl">
         Jadwal saya
       </h1>
-      <p className="mt-2 max-w-xl text-pretty text-ink/70">
-        Pesanan yang diarahkan ke kamu — lengkap dengan catatan klien dan
-        detail layanan.
+      <p className="mt-2 max-w-xl text-pretty text-sm text-navy/70">
+        Pesanan yang diarahkan ke kamu — lengkap dengan catatan klien dan detail
+        layanan.
       </p>
       <ArtistDashboard />
     </div>

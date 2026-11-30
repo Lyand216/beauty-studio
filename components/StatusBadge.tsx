@@ -9,17 +9,23 @@ const LABELS: Record<BookingStatus, string> = {
 };
 
 const STYLES: Record<BookingStatus, string> = {
-  pending: "border-camel bg-camel/15 text-camel",
-  confirmed: "border-blush bg-blush/20 text-blush-deep",
-  completed: "border-ink bg-ink/10 text-ink",
-  cancelled: "border-ink/25 text-ink/50",
+  pending: "border-plum/30 bg-plum-soft text-plum",
+  confirmed: "border-cobalt/30 bg-cobalt/10 text-cobalt",
+  completed: "border-navy/20 bg-navy text-surface",
+  cancelled: "border-line bg-porcelain text-navy/50",
 };
 
-export function StatusBadge({ status, className }: { status: BookingStatus; className?: string }) {
+export function StatusBadge({
+  status,
+  className,
+}: {
+  status: BookingStatus;
+  className?: string;
+}) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium",
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
         STYLES[status],
         className,
       )}

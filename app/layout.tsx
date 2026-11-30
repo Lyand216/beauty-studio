@@ -1,25 +1,27 @@
 import type { Metadata } from "next";
-import { Italiana, Figtree, IBM_Plex_Mono } from "next/font/google";
+import { Bricolage_Grotesque, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import { STUDIO } from "@/lib/format";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
+import { MotionProvider } from "@/components/MotionPrimitives";
 import "./globals.css";
 
-const italiana = Italiana({
-  variable: "--font-italiana",
-  weight: "400",
+const bricolage = Bricolage_Grotesque({
+  variable: "--font-bricolage",
+  weight: ["500", "600", "700"],
   subsets: ["latin"],
   display: "swap",
 });
 
-const figtree = Figtree({
-  variable: "--font-figtree",
+const jakarta = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
+  weight: ["400", "500", "600", "700"],
   subsets: ["latin"],
   display: "swap",
 });
 
-const plex = IBM_Plex_Mono({
-  variable: "--font-plex",
+const jetbrains = JetBrains_Mono({
+  variable: "--font-jetbrains",
   weight: ["400", "500"],
   subsets: ["latin"],
   display: "swap",
@@ -30,14 +32,14 @@ const siteUrl = "https://beauty-studio.demo";
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: `${STUDIO.name} — Booking & Katalog Nail Art`,
+    default: `${STUDIO.name} — Nail Art Atelier & Booking Bandung`,
     template: `%s — ${STUDIO.name}`,
   },
   description:
     "Booking mandiri perawatan kuku di Bandung: pilih stilis, unggah referensi desain, atur slot tanpa antre. Katalog gel polish, french, 3D art, dan extension.",
   alternates: { canonical: "/" },
   openGraph: {
-    title: `${STUDIO.name} — Booking & Katalog Nail Art`,
+    title: `${STUDIO.name} — Nail Art Atelier & Booking Bandung`,
     description: STUDIO.tagline,
     url: siteUrl,
     siteName: STUDIO.name,
@@ -45,7 +47,7 @@ export const metadata: Metadata = {
     type: "website",
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: STUDIO.name,
     description: STUDIO.tagline,
   },
@@ -64,12 +66,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="id"
-      className={`${italiana.variable} ${figtree.variable} ${plex.variable} h-full antialiased`}
+      className={`${bricolage.variable} ${jakarta.variable} ${jetbrains.variable} h-full antialiased`}
     >
-      <body className="flex min-h-dvh flex-col">
-        <Header />
-        <main className="flex-1">{children}</main>
-        <Footer />
+      <body className="flex min-h-dvh flex-col bg-porcelain text-navy selection:bg-cobalt/15 selection:text-cobalt">
+        <MotionProvider>
+          <Header />
+          <main className="flex-1">{children}</main>
+          <Footer />
+        </MotionProvider>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

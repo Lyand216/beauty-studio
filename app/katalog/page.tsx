@@ -11,15 +11,19 @@ export const metadata: Metadata = {
 
 export default function CatalogPage() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-      <p className="font-mono text-xs text-camel">PORTOFOLIO</p>
-      <h1 className="mt-1 text-balance font-display text-4xl text-ink">
-        Katalog desain
-      </h1>
-      <p className="mt-2 max-w-xl text-pretty text-ink/70">
-        Setiap gaya punya estimasi durasi dan harga. Pilih satu untuk
-        langsung masuk ke alur booking.
-      </p>
+    <div className="w-full px-5 py-12 sm:px-8 lg:px-12 xl:px-16">
+      <div className="max-w-2xl">
+        <p className="font-mono text-xs uppercase tracking-wider text-cobalt">
+          Portofolio Atelier
+        </p>
+        <h1 className="mt-1.5 text-balance font-display text-4xl font-semibold tracking-tight text-navy sm:text-5xl">
+          Katalog desain & layanan
+        </h1>
+        <p className="mt-2.5 text-pretty text-sm leading-relaxed text-navy/70">
+          Setiap gaya dilengkapi foto hasil, estimasi durasi akurat, dan harga
+          transparan. Pilih desain untuk langsung masuk ke alur reservasi.
+        </p>
+      </div>
       <Suspense fallback={null}>
         <CatalogExplorer services={SERVICES} />
       </Suspense>

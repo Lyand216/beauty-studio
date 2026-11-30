@@ -34,30 +34,30 @@ export function ConfirmDialog({
       ref={ref}
       onClose={onClose}
       aria-labelledby="confirm-title"
-      className="mx-auto mt-[20vh] max-w-sm rounded-2xl border border-ink/15 bg-paper p-0 backdrop:bg-ink/40"
+      className="mx-auto mt-[20vh] max-w-sm rounded-2xl border border-line bg-surface p-0 text-navy shadow-xl backdrop:bg-navy/45 backdrop:backdrop-blur-xs"
       onClick={(e) => {
         if (e.target === ref.current) onClose();
       }}
     >
-      <div className="p-5">
-        <h2 id="confirm-title" className="text-sm font-semibold">
+      <div className="p-6">
+        <h2 id="confirm-title" className="font-display text-lg font-semibold">
           {title}
         </h2>
         {description && (
-          <p className="mt-1 text-pretty text-xs text-ink/60">{description}</p>
+          <p className="mt-1.5 text-pretty text-sm text-navy/65">{description}</p>
         )}
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full border border-ink/15 px-4 py-2 text-sm hover:bg-cream"
+            className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-medium text-navy hover:bg-mist"
           >
             Batal
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className="rounded-full bg-blush-deep px-4 py-2 text-sm text-paper hover:bg-blush"
+            className="rounded-full bg-plum px-4 py-2 text-sm font-medium text-surface hover:bg-plum/90"
           >
             {confirmLabel}
           </button>

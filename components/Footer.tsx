@@ -1,64 +1,78 @@
 import Link from "next/link";
-import { AtSign, MessageCircle, MapPin } from "lucide-react";
+import { AtSign, Clock, MapPin, MessageCircle } from "lucide-react";
 import { STUDIO } from "@/lib/format";
+import { BrandLogo } from "@/components/BrandLogo";
 
 const YEAR = new Date().getFullYear();
 
 export function Footer() {
   return (
-    <footer className="mt-auto bg-ink text-paper">
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-        <div className="grid gap-8 md:grid-cols-3">
+    <footer className="mt-auto w-full border-t border-line bg-navy text-surface">
+      <div className="w-full px-5 py-12 sm:px-8 lg:px-12 xl:px-16">
+        <div className="grid gap-10 md:grid-cols-3">
           <div>
-            <p className="font-display text-2xl">
-              BEAUTY STUDIO
-              <span aria-hidden="true" className="ml-1 inline-block size-2 rounded-full bg-blush align-middle" />
-            </p>
-            <p className="mt-2 max-w-xs text-pretty text-sm text-paper/70">
-              Nail art & booking studio di Bandung. Kuku kecil, diperhatikan
-              besar.
+            <div className="flex items-center gap-2.5">
+              <BrandLogo inverted />
+              <p className="font-display text-xl font-bold tracking-tight">
+                BEAUTY STUDIO
+              </p>
+            </div>
+            <p className="mt-3 max-w-sm text-pretty text-sm leading-relaxed text-surface/70">
+              Nail art atelier & reservasi mandiri di Bandung. Presisi kecil yang
+              tampil penuh di setiap gerak tangan.
             </p>
           </div>
 
           <div className="text-sm">
-            <p className="font-mono text-xs text-blush">ALAMAT & JAM</p>
-            <p className="mt-2 flex items-start gap-2 text-paper/80">
-              <MapPin size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <p className="font-mono text-[11px] uppercase tracking-wider text-surface/50">
+              Studio & Jam Buka
+            </p>
+            <p className="mt-3 flex items-start gap-2.5 text-surface/85">
+              <MapPin size={16} className="mt-0.5 shrink-0 text-cobalt" aria-hidden="true" />
               {STUDIO.address}
             </p>
-            <p className="mt-2 text-paper/80">Selasa–Minggu 10.00–20.00, Senin tutup</p>
+            <p className="mt-2 flex items-start gap-2.5 text-surface/75">
+              <Clock size={16} className="mt-0.5 shrink-0 text-cobalt" aria-hidden="true" />
+              Selasa–Minggu 10.00–20.00, Senin tutup
+            </p>
           </div>
 
           <div className="text-sm">
-            <p className="font-mono text-xs text-blush">HUBUNGI</p>
-            <div className="mt-2 flex flex-col gap-2">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-surface/50">
+              Kontak Langsung
+            </p>
+            <div className="mt-3 flex flex-col gap-2.5">
               <a
                 href={`https://wa.me/${STUDIO.phoneIntl}`}
-                className="inline-flex items-center gap-2 text-paper/80 hover:text-blush"
+                className="inline-flex items-center gap-2.5 text-surface/85 transition-colors hover:text-surface"
               >
-                <MessageCircle size={16} aria-hidden="true" />
+                <MessageCircle size={16} className="text-cobalt" aria-hidden="true" />
                 {STUDIO.phone}
               </a>
               <a
                 href={STUDIO.instagramUrl}
-                className="inline-flex items-center gap-2 text-paper/80 hover:text-blush"
+                className="inline-flex items-center gap-2.5 text-surface/85 transition-colors hover:text-surface"
               >
-                <AtSign size={16} aria-hidden="true" />
+                <AtSign size={16} className="text-cobalt" aria-hidden="true" />
                 {STUDIO.instagram}
               </a>
             </div>
           </div>
         </div>
 
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-paper/15 pt-4 text-xs text-paper/50">
-          <p>© {YEAR} {STUDIO.name}</p>
-          <Link href="/artist/login" className="text-paper/50 hover:text-blush">
-            Login Stilis
-          </Link>
-          <span aria-hidden="true">·</span>
-          <Link href="/admin" className="text-paper/50 hover:text-blush">
-            Akses Admin (demo)
-          </Link>
+        <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-surface/10 pt-5 text-xs text-surface/55">
+          <p>© {YEAR} {STUDIO.name} · Bandung</p>
+          <div className="flex items-center gap-4">
+            <Link href="/artist/login" className="transition-colors hover:text-surface">
+              Portal Stilis
+            </Link>
+            <span aria-hidden="true" className="text-surface/25">
+              /
+            </span>
+            <Link href="/admin" className="transition-colors hover:text-surface">
+              Dashboard Admin
+            </Link>
+          </div>
         </div>
       </div>
     </footer>

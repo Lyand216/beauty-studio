@@ -1,22 +1,16 @@
 import { ARTISTS, SERVICES } from "./data";
 import { OPEN_DAYS, HOURS_SLOTS, toISODate } from "./format";
-import type { BlockedSlot, Booking, NailArtist, ScheduleSlot } from "./types";
+import type {
+  BlockedSlot,
+  Booking,
+  NailArtist,
+  ScheduleSlot,
+  Service,
+} from "./types";
 
 function toMinutes(time: string): number {
   const [h, m] = time.split(":").map(Number);
   return h * 60 + m;
-}
-
-/**
- * Hash deterministik kecil supaya ketersediaan slot terlihat "hidup"
- * tapi konsisten antar render/paging (bukan Math.random).
- */
-function hash(input: string): number {
-  let h = 0;
-  for (let i = 0; i < input.length; i++) {
-    h = (h * 31 + input.charCodeAt(i)) >>> 0;
-  }
-  return h;
 }
 
 /** Daftar 14 hari ke depan, tanpa Senin (studio tutup) */
@@ -42,28 +36,25 @@ export function isStudioOpen(dateISO: string): boolean {
 }
 
 /**
- * Buat ScheduleSlots sesuai model data: artist × 14 hari × jam buka.
- * is_booked = dibooking pelanggan (mengenai durasi layanan, bukan hanya jam
- * mulai) ATAU diblokir admin ATAU blok acak deterministik (simulasi studio
- * yang sudah berjalan). Senin (studio tutup): semua slot nonaktif.
+ * Buat ScheduleSlots murni dari data nyata:
+ * artist × jam buka × bookings aktif (memblokir sepanjang durasi layanan)
+ * + blocked_slots dari admin + hari tutup studio (Senin).
  */
 export function buildSlots(
   dateISO: string,
   bookings: Booking[],
   blocked: BlockedSlot[],
+  services: Service[] = SERVICES,
 ): ScheduleSlot[] {
   const isOpen = isStudioOpen(dateISO);
-  const durationById = new Map(SERVICES.map((s) => [s.id, s.duration_minutes]));
+  const durationById = new Map(services.map((s) => [s.id, s.duration_minutes]));
   const slots: ScheduleSlot[] = [];
+
   for (const artist of ARTISTS.filter((a) => a.is_active)) {
     for (const time of HOURS_SLOTS) {
-      const seed = hash(`${artist.id}|${dateISO}|${time}`);
-      const randomBusy = seed % 5 === 0; // ~20% terisi histori
       const booked = bookings.some((b) => {
         if (b.status === "cancelled") return false;
         if (b.booking_date !== dateISO || b.artist_id !== artist.id) return false;
-        // Booking menempati [mulai, mulai + durasi); slot tabrak bila cakupan
-        // jam-nya beririsan.
         const dur = durationById.get(b.service_id) ?? 60;
         const start = toMinutes(b.booking_time);
         const end = start + dur;
@@ -82,7 +73,7 @@ export function buildSlots(
         artist_id: artist.id,
         date: dateISO,
         time_slot: time,
-        is_booked: !isOpen || booked || blockedSlot || randomBusy,
+        is_booked: !isOpen || booked || blockedSlot,
       });
     }
   }
@@ -94,9 +85,13 @@ export function availabilityFor(
   dateISO: string,
   bookings: Booking[],
   blocked: BlockedSlot[],
+  services: Service[] = SERVICES,
 ): Record<string, { free: number; anyArtist: NailArtist["id"] | null }> {
-  const slots = buildSlots(dateISO, bookings, blocked);
-  const result: Record<string, { free: number; anyArtist: NailArtist["id"] | null }> = {};
+  const slots = buildSlots(dateISO, bookings, blocked, services);
+  const result: Record<
+    string,
+    { free: number; anyArtist: NailArtist["id"] | null }
+  > = {};
   for (const time of HOURS_SLOTS) {
     const free = slots.filter((s) => s.time_slot === time && !s.is_booked);
     result[time] = {
@@ -113,8 +108,9 @@ export function freeArtistsAt(
   time: string,
   bookings: Booking[],
   blocked: BlockedSlot[],
+  services: Service[] = SERVICES,
 ): string[] {
-  return buildSlots(dateISO, bookings, blocked)
+  return buildSlots(dateISO, bookings, blocked, services)
     .filter((s) => s.time_slot === time && !s.is_booked)
     .map((s) => s.artist_id);
 }
@@ -126,6 +122,9 @@ export function slotIsFree(
   artistId: string,
   bookings: Booking[],
   blocked: BlockedSlot[],
+  services: Service[] = SERVICES,
 ): boolean {
-  return freeArtistsAt(dateISO, time, bookings, blocked).includes(artistId);
+  return freeArtistsAt(dateISO, time, bookings, blocked, services).includes(
+    artistId,
+  );
 }

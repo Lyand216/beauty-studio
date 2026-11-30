@@ -1,9 +1,24 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
-import { AlertTriangle, CalendarCheck, Check, ChevronLeft, ChevronRight, Upload } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CalendarCheck,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Upload,
+} from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { SILK_EASE } from "@/components/MotionPrimitives";
 import { ARTISTS, SERVICES } from "@/lib/data";
 import {
   DP_RATE,
@@ -22,6 +37,7 @@ import {
 import {
   clearDraft,
   persistBooking,
+  updateBookingStatus,
   updateDraft,
   useBlockedSlots,
   useBookings,
@@ -29,20 +45,61 @@ import {
   useServiceOverride,
 } from "@/lib/store";
 import { useMounted } from "@/lib/hooks";
+import { uploadDesignReference } from "@/lib/storage";
 import type { Booking, BookingDraft } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { QRPlaceholder } from "./QRPlaceholder";
 
 const STEPS = ["Layanan", "Stilis", "Jadwal", "Data Diri", "Konfirmasi"] as const;
 
+declare global {
+  interface Window {
+    snap?: {
+      pay: (
+        token: string,
+        callbacks?: {
+          onSuccess?: () => void;
+          onPending?: () => void;
+          onError?: () => void;
+          onClose?: () => void;
+        },
+      ) => void;
+    };
+  }
+}
+
 export function BookingWizard() {
   const params = useSearchParams();
 
   const [step, setStep] = useState(1);
+  const [direction, setDirection] = useState(1);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [refFile, setRefFile] = useState<File | null>(null);
   const [refImage, setRefImage] = useState<string | null>(null);
   const [refName, setRefName] = useState<string>("");
+  const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<Booking | null>(null);
+  const [payLoading, setPayLoading] = useState(false);
+  const [payError, setPayError] = useState("");
+  const [snapRedirectUrl, setSnapRedirectUrl] = useState<string | null>(null);
+  const [checkingPay, setCheckingPay] = useState(false);
+
+  const midtransClientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY;
+  const isMidtransProd = process.env.NEXT_PUBLIC_MIDTRANS_IS_PRODUCTION === "true";
+
+  useEffect(() => {
+    if (!midtransClientKey || typeof document === "undefined") return;
+    const scriptId = "midtrans-snap-js";
+    if (document.getElementById(scriptId)) return;
+    const script = document.createElement("script");
+    script.id = scriptId;
+    script.src = isMidtransProd
+      ? "https://app.midtrans.com/snap/snap.js"
+      : "https://app.sandbox.midtrans.com/snap/snap.js";
+    script.setAttribute("data-client-key", midtransClientKey);
+    script.async = true;
+    document.body.appendChild(script);
+  }, [midtransClientKey, isMidtransProd]);
 
   const bookings = useBookings();
   const blocked = useBlockedSlots();
@@ -50,7 +107,6 @@ export function BookingWizard() {
   const servicesList = useServiceOverride() ?? SERVICES;
   const mounted = useMounted();
 
-  /* Prefill layanan dari /katalog; draft tersimpan mengalahkan prefill */
   const prefillId = params.get("layanan");
   const serviceId =
     storedDraft.serviceId ??
@@ -69,15 +125,21 @@ export function BookingWizard() {
 
   const dates = mounted ? upcomingDates(14) : [];
   const availability =
-    draft.date && mounted ? availabilityFor(draft.date, bookings, blocked) : {};
+    draft.date && mounted
+      ? availabilityFor(draft.date, bookings, blocked, servicesList)
+      : {};
   const slotOptions =
     draft.date && mounted
       ? Object.entries(availability).map(([time, info]) => {
           const freeForArtist =
             draft.artistId && draft.artistId !== "any"
-              ? freeArtistsAt(draft.date!, time, bookings, blocked).includes(
-                  draft.artistId!,
-                )
+              ? freeArtistsAt(
+                  draft.date!,
+                  time,
+                  bookings,
+                  blocked,
+                  servicesList,
+                ).includes(draft.artistId!)
               : info.free > 0;
           return { time, free: freeForArtist, freeCount: info.free };
         })
@@ -104,6 +166,7 @@ export function BookingWizard() {
   }
 
   function setStepFocus(next: number) {
+    setDirection(next >= step ? 1 : -1);
     setStep(next);
     window.scrollTo({ top: 0, behavior: "auto" });
   }
@@ -118,10 +181,15 @@ export function BookingWizard() {
     setStepFocus(Math.max(1, step - 1));
   }
 
-  function confirmBooking() {
-    if (!service || !draft.date || !draft.time) return;
-    // Slot bisa berubah — validasi ulang saat konfirmasi
-    const freeAt = freeArtistsAt(draft.date, draft.time, bookings, blocked);
+  async function confirmBooking() {
+    if (!service || !draft.date || !draft.time || submitting) return;
+    const freeAt = freeArtistsAt(
+      draft.date,
+      draft.time,
+      bookings,
+      blocked,
+      servicesList,
+    );
     const resolvedArtistId =
       draft.artistId === "any" ? freeAt[0] : draft.artistId;
 
@@ -131,30 +199,115 @@ export function BookingWizard() {
       return;
     }
 
-    const total = service.price;
-    const booking = persistBooking({
-      customer_name: draft.name ?? "",
-      customer_phone: (draft.phone ?? "").replace(/\D/g, ""),
-      customer_email: draft.email ?? "",
-      service_id: service.id,
-      artist_id: resolvedArtistId,
-      booking_date: draft.date,
-      booking_time: draft.time,
-      custom_design_url: refName || undefined,
-      status: "pending",
-      total_price: total,
-      dp_amount: Math.round(total * DP_RATE),
-      notes: draft.notes || undefined,
-    });
-    setSubmitted(booking);
-    clearDraft();
-    setRefImage(null);
-    window.scrollTo({ top: 0, behavior: "auto" });
+    setSubmitting(true);
+    try {
+      let uploadedDesignUrl: string | undefined = refName || undefined;
+      if (refFile) {
+        uploadedDesignUrl = await uploadDesignReference(refFile);
+      }
+
+      const total = service.price;
+      const booking = persistBooking({
+        customer_name: draft.name ?? "",
+        customer_phone: (draft.phone ?? "").replace(/\D/g, ""),
+        customer_email: draft.email ?? "",
+        service_id: service.id,
+        artist_id: resolvedArtistId,
+        booking_date: draft.date,
+        booking_time: draft.time,
+        custom_design_url: uploadedDesignUrl,
+        status: "pending",
+        total_price: total,
+        dp_amount: Math.round(total * DP_RATE),
+        notes: draft.notes || undefined,
+      });
+      setSubmitted(booking);
+      clearDraft();
+      setRefFile(null);
+      setRefImage(null);
+      window.scrollTo({ top: 0, behavior: "auto" });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function verifyMidtransStatus(booking: Booking) {
+    setCheckingPay(true);
+    setPayError("");
+    try {
+      const res = await fetch(
+        `/api/payment/status?orderId=${encodeURIComponent(booking.booking_code)}&bookingId=${encodeURIComponent(booking.id)}`,
+      );
+      const data = (await res.json()) as {
+        booking_status?: Booking["status"];
+        error?: string;
+      };
+      if (data.booking_status && data.booking_status !== booking.status) {
+        updateBookingStatus(booking.id, data.booking_status);
+        setSubmitted({ ...booking, status: data.booking_status });
+      }
+    } catch {
+      setPayError("Gagal mengecek status pembayaran Midtrans.");
+    } finally {
+      setCheckingPay(false);
+    }
+  }
+
+  async function payWithMidtrans(booking: Booking) {
+    setPayLoading(true);
+    setPayError("");
+    try {
+      const res = await fetch("/api/payment/midtrans", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: booking.booking_code,
+          grossAmount: booking.dp_amount,
+          serviceName: service?.name ?? "Nail Art Booking",
+          customerName: booking.customer_name,
+          customerEmail: booking.customer_email,
+          customerPhone: booking.customer_phone,
+        }),
+      });
+      const data = (await res.json()) as {
+        token?: string;
+        redirect_url?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.token) {
+        setPayError(data.error || "Gagal memulai pembayaran Midtrans.");
+        return;
+      }
+
+      if (data.redirect_url) {
+        setSnapRedirectUrl(data.redirect_url);
+      }
+
+      if (window.snap && midtransClientKey) {
+        window.snap.pay(data.token, {
+          onSuccess: () => {
+            void verifyMidtransStatus(booking);
+          },
+          onPending: () => {
+            void verifyMidtransStatus(booking);
+          },
+          onError: () => {
+            setPayError("Pembayaran gagal atau dibatalkan.");
+          },
+        });
+      } else if (data.redirect_url) {
+        window.open(data.redirect_url, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      setPayError("Tidak dapat menghubungi server pembayaran.");
+    } finally {
+      setPayLoading(false);
+    }
   }
 
   if (!mounted) {
     return (
-      <div className="mt-4 h-40 animate-pulse rounded-2xl bg-cream/70" aria-hidden="true" />
+      <div className="mt-8 h-48 animate-pulse rounded-2xl bg-mist" aria-hidden="true" />
     );
   }
 
@@ -175,75 +328,130 @@ export function BookingWizard() {
     ].join("\n");
 
     return (
-      <div className="mt-8 max-w-xl">
-        <div className="rounded-3xl border border-ink/10 bg-white">
-          <div className="rounded-t-3xl bg-cream px-6 py-5">
-            <div className="flex items-center gap-2">
-              <CalendarCheck size={18} className="text-blush-deep" aria-hidden="true" />
-              <p className="text-sm font-semibold">
-                Booking dibuat — status menunggu konfirmasi
+      <div className="mt-8 max-w-2xl">
+        <div className="overflow-hidden rounded-3xl border border-line bg-surface shadow-sm">
+          <div className="border-b border-line bg-mist/70 px-6 py-5">
+            <div className="flex items-center gap-2.5">
+              {submitted.status === "confirmed" ? (
+                <CheckCircle2 size={18} className="text-cobalt" aria-hidden="true" />
+              ) : (
+                <CalendarCheck size={18} className="text-cobalt" aria-hidden="true" />
+              )}
+              <p className="font-display text-base font-semibold text-navy">
+                {submitted.status === "confirmed"
+                  ? "Pembayaran DP diterima — booking terkonfirmasi!"
+                  : "Booking dibuat — silakan selesaikan pembayaran DP"}
               </p>
             </div>
-            <p className="mt-1 text-pretty text-xs text-ink/60">
-              Studio akan konfirmasi slot via WhatsApp dalam beberapa jam kerja.
+            <p className="mt-1 text-pretty text-xs text-navy/65">
+              {submitted.status === "confirmed"
+                ? "Slot kamu sudah terkunci otomatis di sistem studio."
+                : "Bayar DP 40% via Midtrans (QRIS, GoPay, ShopeePay, Virtual Account) untuk konfirmasi instan."}
             </p>
           </div>
-          <div className="grid gap-6 border-b border-dashed border-ink/20 px-6 py-6 sm:grid-cols-2">
-            <dl className="space-y-2 text-sm">
+          <div className="grid gap-6 border-b border-dashed border-line px-6 py-6 sm:grid-cols-2">
+            <dl className="space-y-2.5 text-sm">
               <div className="flex justify-between gap-4">
-                <dt className="text-ink/50">Kode</dt>
-                <dd className="text-base font-medium font-mono">{submitted.booking_code}</dd>
+                <dt className="text-navy/55">Kode</dt>
+                <dd className="font-mono text-base font-semibold text-cobalt">
+                  {submitted.booking_code}
+                </dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-ink/50">Layanan</dt>
-                <dd className="text-right">{service?.name}</dd>
+                <dt className="text-navy/55">Layanan</dt>
+                <dd className="text-right font-medium text-navy">{service?.name}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-ink/50">Stilis</dt>
-                <dd className="text-right">{artistName}</dd>
+                <dt className="text-navy/55">Stilis</dt>
+                <dd className="text-right text-navy">{artistName}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-ink/50">Jadwal</dt>
-                <dd className="text-right">
+                <dt className="text-navy/55">Jadwal</dt>
+                <dd className="text-right text-navy">
                   {dateLabel(submitted.booking_date)} ·{" "}
                   <span className="font-mono">{timeLabel(submitted.booking_time)}</span>
                 </dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-ink/50">Total</dt>
-                <dd className="font-mono tabular-nums">{rupiah(submitted.total_price)}</dd>
+                <dt className="text-navy/55">Total</dt>
+                <dd className="font-mono tabular-nums text-navy">
+                  {rupiah(submitted.total_price)}
+                </dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-camel">DP (40%)</dt>
-                <dd className="font-medium font-mono tabular-nums text-camel">
+                <dt className="font-medium text-plum">DP (40%)</dt>
+                <dd className="font-mono font-semibold tabular-nums text-plum">
                   {rupiah(submitted.dp_amount)}
                 </dd>
               </div>
             </dl>
-            <div className="flex flex-col items-center justify-center gap-2">
+            <div className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-porcelain p-4">
               <QRPlaceholder code={submitted.booking_code} />
-              <p className="text-center font-mono text-[11px] text-ink/50">
+              <p className="text-center font-mono text-[11px] text-navy/55">
                 QRIS demo · scan dengan aplikasi apa pun
               </p>
             </div>
           </div>
           <div className="px-6 py-5">
-            <p className="text-pretty text-xs text-ink/60">
-              Transfer sesuai nominal DP ke BCA 1234567890 a.n. Beauty Studio,
-              atau scan QRIS di atas. Kirim bukti transfer lewat tombol di bawah.
+            <p className="text-pretty text-xs leading-relaxed text-navy/65">
+              Klik <strong>Bayar DP via Midtrans</strong> untuk membayar
+              otomatis dengan QRIS / GoPay / Virtual Account, atau konfirmasi
+              manual via WhatsApp.
             </p>
+
+            {payError && (
+              <p
+                role="alert"
+                className="mt-3 rounded-xl bg-plum-soft px-3.5 py-2.5 text-xs font-medium text-plum"
+              >
+                {payError}
+              </p>
+            )}
+
             <div className="mt-4 flex flex-wrap gap-3">
+              {submitted.status !== "confirmed" && (
+                <button
+                  type="button"
+                  disabled={payLoading}
+                  onClick={() => void payWithMidtrans(submitted)}
+                  className="inline-flex items-center gap-2 rounded-full bg-cobalt px-5 py-3 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep disabled:opacity-60"
+                >
+                  {payLoading ? (
+                    <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CreditCard size={16} aria-hidden="true" />
+                  )}
+                  {payLoading ? "Menyiapkan Midtrans..." : "Bayar DP via Midtrans"}
+                </button>
+              )}
+
+              {snapRedirectUrl && submitted.status !== "confirmed" && (
+                <button
+                  type="button"
+                  disabled={checkingPay}
+                  onClick={() => void verifyMidtransStatus(submitted)}
+                  className="inline-flex items-center gap-2 rounded-full border border-cobalt/30 bg-mist px-5 py-3 text-sm font-medium text-cobalt transition-colors hover:bg-cobalt/15 disabled:opacity-60"
+                >
+                  <RefreshCw
+                    size={15}
+                    className={checkingPay ? "animate-spin" : ""}
+                    aria-hidden="true"
+                  />
+                  {checkingPay ? "Mengecek..." : "Cek Status Pembayaran"}
+                </button>
+              )}
+
               <a
                 href={waLink(STUDIO.phoneIntl, waMessage)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-full bg-ink px-5 py-3 text-sm text-paper transition-colors duration-150 hover:bg-blush-deep"
+                className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-5 py-3 text-sm font-medium text-navy transition-colors hover:bg-mist"
               >
                 Konfirmasi via WhatsApp
               </a>
               <Link
                 href={`/status?kode=${submitted.booking_code}`}
-                className="inline-flex items-center rounded-full border border-ink/15 px-5 py-3 text-sm transition-colors duration-150 hover:bg-cream"
+                className="inline-flex items-center rounded-full border border-line bg-surface px-5 py-3 text-sm font-medium text-navy transition-colors hover:bg-mist"
               >
                 Cek status
               </Link>
@@ -256,14 +464,14 @@ export function BookingWizard() {
 
   /* ---------- Wizard ---------- */
   return (
-    <div className="mt-6 max-w-3xl">
+    <div className="mt-8 w-full">
       {/* Stepper */}
-      <ol className="flex flex-wrap gap-x-1.5 gap-y-2" aria-label="Langkah booking">
+      <ol className="flex flex-wrap items-center gap-2" aria-label="Langkah booking">
         {STEPS.map((label, i) => {
           const n = i + 1;
           const state = n === step ? "current" : n < step ? "done" : "todo";
           return (
-            <li key={label} className="flex items-center gap-1.5">
+            <li key={label} className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={n >= step}
@@ -273,105 +481,140 @@ export function BookingWizard() {
                 }}
                 aria-current={state === "current" ? "step" : undefined}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-[11px] transition-colors duration-150",
-                  state === "current" && "bg-ink text-paper",
-                  state === "done" && "cursor-pointer bg-blush/20 text-blush-deep",
-                  state === "todo" && "text-ink/40",
+                  "flex items-center gap-2 rounded-full border px-3.5 py-1.5 font-mono text-xs transition-colors duration-150",
+                  state === "current" && "border-cobalt bg-cobalt text-surface",
+                  state === "done" &&
+                    "cursor-pointer border-cobalt/25 bg-mist text-cobalt hover:bg-cobalt/15",
+                  state === "todo" && "border-line bg-surface text-navy/45",
                 )}
               >
                 {n < step ? <Check size={12} aria-hidden="true" /> : n}
                 <span className="hidden sm:inline">{label}</span>
               </button>
-              {n < STEPS.length && (
-                <span aria-hidden="true" className="text-ink/20">
-                  ·
-                </span>
-              )}
             </li>
           );
         })}
       </ol>
 
-      <div
-        key={step}
-        className="animate-in fade-in slide-in-from-bottom-2 duration-200 ease-out"
-      >
+      {/* Progress rail (compositor-only scaleX) */}
+      <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-mist" aria-hidden="true">
+        <motion.div
+          className="h-full origin-left rounded-full bg-cobalt"
+          initial={false}
+          animate={{ scaleX: step / STEPS.length }}
+          transition={{ duration: 0.35, ease: SILK_EASE }}
+        />
+      </div>
+
+      <div className="mt-6 grid items-start gap-8 lg:grid-cols-[1fr_360px]">
+      <div className="overflow-hidden rounded-3xl border border-line bg-surface p-6 sm:p-8">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={step}
+            initial={{ opacity: 0, x: direction * 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: direction * -20 }}
+            transition={{ duration: 0.24, ease: SILK_EASE }}
+          >
         {/* ---- Langkah 1: Layanan ---- */}
         {step === 1 && (
-          <section aria-labelledby="step-service" className="mt-6">
-            <h2 id="step-service" className="text-balance font-display text-2xl">
+          <section aria-labelledby="step-service">
+            <h2 id="step-service" className="font-display text-2xl font-semibold text-navy">
               Pilih layanan
             </h2>
-            <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-              {servicesList.map((svc) => (
-                <li key={svc.id}>
-                  <button
-                    type="button"
-                    onClick={() => update({ serviceId: svc.id })}
-                    aria-pressed={serviceId === svc.id}
-                    className={cn(
-                      "flex w-full items-center gap-3 rounded-2xl border bg-white p-4 text-left transition-colors duration-150",
-                      serviceId === svc.id
-                        ? "border-blush ring-1 ring-blush"
-                        : "border-ink/10 hover:border-ink/30",
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="nail-tip relative block h-16 w-9 shrink-0"
-                      style={{ backgroundColor: svc.swatch }}
+            {errors.service && (
+              <p role="alert" className="mt-2 text-xs font-medium text-plum">
+                {errors.service}
+              </p>
+            )}
+            <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+              {servicesList.map((svc) => {
+                const active = serviceId === svc.id;
+                return (
+                  <li key={svc.id}>
+                    <button
+                      type="button"
+                      onClick={() => update({ serviceId: svc.id })}
+                      aria-pressed={active}
+                      className={cn(
+                        "flex w-full items-center gap-3.5 rounded-2xl border p-3 text-left transition-all duration-150",
+                        active
+                          ? "border-cobalt bg-mist/60 ring-1 ring-cobalt"
+                          : "border-line bg-surface hover:border-navy/30 hover:bg-porcelain",
+                      )}
                     >
-                      <span className="absolute bottom-2 left-1.5 top-2 w-1 rounded-full bg-white/40" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold">
-                        {svc.name}
+                      <div className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-mist">
+                        <Image
+                          src={svc.image_url ?? "/images/cat-gel-polish.jpg"}
+                          alt={svc.name}
+                          fill
+                          sizes="64px"
+                          className="object-cover"
+                        />
+                      </div>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className="lacquer-dot size-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: svc.swatch }}
+                          />
+                          <span className="truncate font-display text-sm font-semibold text-navy">
+                            {svc.name}
+                          </span>
+                        </span>
+                        <span className="mt-0.5 block font-mono text-[11px] text-navy/55">
+                          {svc.category} · ±{svc.duration_minutes} mnt
+                        </span>
+                        <span className="mt-1 block font-mono text-xs font-semibold tabular-nums text-navy">
+                          {rupiah(svc.price)}
+                        </span>
                       </span>
-                      <span className="block font-mono text-[11px] text-ink/50">
-                        {svc.category} · ±{svc.duration_minutes} mnt
-                      </span>
-                      <span className="mt-0.5 block font-mono text-xs tabular-nums">
-                        {rupiah(svc.price)}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}
 
         {/* ---- Langkah 2: Stilis ---- */}
         {step === 2 && (
-          <section aria-labelledby="step-artist" className="mt-6">
-            <h2 id="step-artist" className="text-balance font-display text-2xl">
+          <section aria-labelledby="step-artist">
+            <h2 id="step-artist" className="font-display text-2xl font-semibold text-navy">
               Pilih stilis
             </h2>
-            <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+            {errors.artist && (
+              <p role="alert" className="mt-2 text-xs font-medium text-plum">
+                {errors.artist}
+              </p>
+            )}
+            <ul className="mt-5 grid gap-3 sm:grid-cols-2">
               <li>
                 <button
                   type="button"
                   onClick={() => update({ artistId: "any" })}
                   aria-pressed={draft.artistId === "any"}
                   className={cn(
-                    "flex w-full items-start gap-3 rounded-2xl border bg-white p-4 text-left transition-colors duration-150",
+                    "flex h-full w-full items-start gap-3.5 rounded-2xl border p-4 text-left transition-all duration-150",
                     draft.artistId === "any"
-                      ? "border-blush ring-1 ring-blush"
-                      : "border-ink/10 hover:border-ink/30",
+                      ? "border-cobalt bg-mist/60 ring-1 ring-cobalt"
+                      : "border-line bg-surface hover:border-navy/30 hover:bg-porcelain",
                   )}
                 >
                   <span
                     aria-hidden="true"
-                    className="flex size-11 shrink-0 items-center justify-center rounded-full bg-cream font-display text-lg"
+                    className="flex size-14 shrink-0 items-center justify-center rounded-full bg-mist text-cobalt"
                   >
-                    ✳
+                    <Sparkles size={20} />
                   </span>
                   <span>
-                    <span className="block text-sm font-semibold">
+                    <span className="block font-display text-sm font-semibold text-navy">
                       Any Available Artist
                     </span>
-                    <span className="block text-pretty text-xs text-ink/60">
-                      Jam lebih banyak tersedia — studio pilih stilis kosong slotnya.
+                    <span className="mt-1 block text-pretty text-xs leading-relaxed text-navy/65">
+                      Jam lebih banyak tersedia — studio otomatis pilihkan stilis
+                      yang kosong slotnya.
                     </span>
                   </span>
                 </button>
@@ -383,21 +626,26 @@ export function BookingWizard() {
                     onClick={() => update({ artistId: a.id })}
                     aria-pressed={draft.artistId === a.id}
                     className={cn(
-                      "flex w-full items-start gap-3 rounded-2xl border bg-white p-4 text-left transition-colors duration-150",
+                      "flex h-full w-full items-start gap-3.5 rounded-2xl border p-4 text-left transition-all duration-150",
                       draft.artistId === a.id
-                        ? "border-blush ring-1 ring-blush"
-                        : "border-ink/10 hover:border-ink/30",
+                        ? "border-cobalt bg-mist/60 ring-1 ring-cobalt"
+                        : "border-line bg-surface hover:border-navy/30 hover:bg-porcelain",
                     )}
                   >
-                    <span
-                      aria-hidden="true"
-                      className="flex size-11 shrink-0 items-center justify-center rounded-full bg-blush/25 font-display text-base"
-                    >
-                      {a.name.split(" ").map((p) => p[0]).slice(0, 2).join("")}
-                    </span>
+                    <div className="relative size-14 shrink-0 overflow-hidden rounded-full border border-line bg-mist">
+                      <Image
+                        src={a.avatar_url || "/images/artist-larissa.jpg"}
+                        alt={a.name}
+                        fill
+                        sizes="56px"
+                        className="object-cover"
+                      />
+                    </div>
                     <span>
-                      <span className="block text-sm font-semibold">{a.name}</span>
-                      <span className="block line-clamp-2 text-pretty text-xs text-ink/60">
+                      <span className="block font-display text-sm font-semibold text-navy">
+                        {a.name}
+                      </span>
+                      <span className="mt-1 block line-clamp-2 text-pretty text-xs leading-relaxed text-navy/65">
                         {a.bio}
                       </span>
                     </span>
@@ -410,12 +658,17 @@ export function BookingWizard() {
 
         {/* ---- Langkah 3: Tanggal & jam ---- */}
         {step === 3 && (
-          <section aria-labelledby="step-slot" className="mt-6">
-            <h2 id="step-slot" className="text-balance font-display text-2xl">
+          <section aria-labelledby="step-slot">
+            <h2 id="step-slot" className="font-display text-2xl font-semibold text-navy">
               Pilih jadwal
             </h2>
+            {errors.slot && (
+              <p role="alert" className="mt-2 text-xs font-medium text-plum">
+                {errors.slot}
+              </p>
+            )}
 
-            <fieldset className="mt-4">
+            <fieldset className="mt-5">
               <legend className="sr-only">Tanggal</legend>
               <div className="flex gap-2 overflow-x-auto pb-2">
                 {dates.map((iso) => {
@@ -427,13 +680,13 @@ export function BookingWizard() {
                       aria-pressed={selected}
                       onClick={() => update({ date: iso, time: undefined })}
                       className={cn(
-                        "shrink-0 rounded-xl border px-3 py-2 text-center transition-colors duration-150",
+                        "shrink-0 rounded-xl border px-3.5 py-2.5 text-center transition-colors duration-150",
                         selected
-                          ? "border-ink bg-ink text-paper"
-                          : "border-ink/15 bg-white hover:bg-cream",
+                          ? "border-cobalt bg-cobalt text-surface"
+                          : "border-line bg-porcelain text-navy hover:bg-mist",
                       )}
                     >
-                      <span className="block font-mono text-[11px]">
+                      <span className="block font-mono text-xs font-medium">
                         {dateLabel(iso)}
                       </span>
                     </button>
@@ -443,16 +696,16 @@ export function BookingWizard() {
             </fieldset>
 
             {draft.date && (
-              <fieldset className="mt-4">
-                <legend className="font-mono text-xs text-ink/60">
-                  JAM TERSEDIA — {dateLong(draft.date)}
+              <fieldset className="mt-5">
+                <legend className="font-mono text-xs uppercase tracking-wider text-navy/60">
+                  Jam tersedia — {dateLong(draft.date)}
                   {draft.artistId === "any"
                     ? " · semua stilis"
                     : artist
                       ? ` · ${artist.name}`
                       : ""}
                 </legend>
-                <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
+                <div className="mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-5">
                   {slotOptions.map(({ time, free, freeCount }) => (
                     <button
                       key={time}
@@ -461,12 +714,14 @@ export function BookingWizard() {
                       aria-pressed={draft.time === time}
                       onClick={() => update({ time })}
                       className={cn(
-                        "rounded-xl border px-2 py-2.5 font-mono text-sm transition-colors duration-150",
-                        !free && "border-transparent bg-ink/5 text-ink/30",
+                        "rounded-xl border px-2 py-2.5 font-mono text-sm font-medium transition-colors duration-150",
+                        !free && "border-transparent bg-porcelain text-navy/25 line-through",
                         free &&
                           draft.time !== time &&
-                          "border-ink/15 bg-white hover:border-ink/40 hover:bg-cream",
-                        free && draft.time === time && "border-ink bg-ink text-paper",
+                          "border-line bg-surface text-navy hover:border-cobalt hover:bg-mist/60",
+                        free &&
+                          draft.time === time &&
+                          "border-cobalt bg-cobalt text-surface",
                       )}
                       title={free ? `${freeCount} stilis bebas` : "Tidak tersedia"}
                     >
@@ -481,32 +736,32 @@ export function BookingWizard() {
 
         {/* ---- Langkah 4: Data diri & referensi ---- */}
         {step === 4 && (
-          <section aria-labelledby="step-data" className="mt-6">
-            <h2 id="step-data" className="text-balance font-display text-2xl">
+          <section aria-labelledby="step-data">
+            <h2 id="step-data" className="font-display text-2xl font-semibold text-navy">
               Data diri & referensi
             </h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="nama" className="block text-sm font-medium">
+                <label htmlFor="nama" className="block text-sm font-medium text-navy">
                   Nama lengkap
                 </label>
                 <input
                   id="nama"
                   autoComplete="name"
-                  className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm"
+                  className="mt-1.5 w-full rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
                   value={draft.name ?? ""}
                   onChange={(e) => update({ name: e.target.value })}
                   aria-invalid={Boolean(errors.name)}
                   aria-describedby={errors.name ? "err-nama" : undefined}
                 />
                 {errors.name && (
-                  <p id="err-nama" role="alert" className="mt-1 text-xs font-medium">
+                  <p id="err-nama" role="alert" className="mt-1 text-xs font-medium text-plum">
                     {errors.name}
                   </p>
                 )}
               </div>
               <div>
-                <label htmlFor="wa" className="block text-sm font-medium">
+                <label htmlFor="wa" className="block text-sm font-medium text-navy">
                   Nomor WhatsApp
                 </label>
                 <input
@@ -514,48 +769,48 @@ export function BookingWizard() {
                   inputMode="tel"
                   autoComplete="tel"
                   placeholder="08xxxxxxxxxx"
-                  className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm"
+                  className="mt-1.5 w-full rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
                   value={draft.phone ?? ""}
                   onChange={(e) => update({ phone: e.target.value })}
                   aria-invalid={Boolean(errors.phone)}
                   aria-describedby={errors.phone ? "err-wa" : undefined}
                 />
                 {errors.phone && (
-                  <p id="err-wa" role="alert" className="mt-1 text-xs font-medium">
+                  <p id="err-wa" role="alert" className="mt-1 text-xs font-medium text-plum">
                     {errors.phone}
                   </p>
                 )}
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="email" className="block text-sm font-medium">
+                <label htmlFor="email" className="block text-sm font-medium text-navy">
                   Email
                 </label>
                 <input
                   id="email"
                   type="email"
                   autoComplete="email"
-                  className="mt-1 w-full rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm"
+                  className="mt-1.5 w-full rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
                   value={draft.email ?? ""}
                   onChange={(e) => update({ email: e.target.value })}
                   aria-invalid={Boolean(errors.email)}
                   aria-describedby={errors.email ? "err-email" : undefined}
                 />
                 {errors.email && (
-                  <p id="err-email" role="alert" className="mt-1 text-xs font-medium">
+                  <p id="err-email" role="alert" className="mt-1 text-xs font-medium text-plum">
                     {errors.email}
                   </p>
                 )}
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="ref" className="block text-sm font-medium">
+                <label htmlFor="ref" className="block text-sm font-medium text-navy">
                   Foto referensi desain{" "}
-                  <span className="font-normal text-ink/50">(opsional)</span>
+                  <span className="font-normal text-navy/50">(opsional)</span>
                 </label>
                 <label
                   htmlFor="ref"
-                  className="mt-1 flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-ink/25 bg-white px-4 py-3 text-sm text-ink/70 hover:border-blush"
+                  className="mt-1.5 flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-line bg-porcelain px-4 py-3.5 text-sm text-navy/70 transition-colors hover:border-cobalt hover:bg-mist/50"
                 >
-                  <Upload size={16} aria-hidden="true" />
+                  <Upload size={16} className="text-cobalt" aria-hidden="true" />
                   {refName ? refName : "Pilih gambar (jpg/png, maks 3 MB)"}
                 </label>
                 <input
@@ -574,41 +829,42 @@ export function BookingWizard() {
                       }));
                       return;
                     }
+                    setRefFile(file);
                     setRefName(file.name);
-                    setRefImage(URL.createObjectURL(file)); // preview hanya selama sesi ini
+                    setRefImage(URL.createObjectURL(file));
                   }}
                 />
                 {refImage && (
-                  <div className="mt-2 flex items-center gap-3">
+                  <div className="mt-3 flex items-center gap-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={refImage}
                       alt={`Pratinjau referensi ${refName}`}
-                      className="size-20 rounded-xl object-cover"
+                      className="size-20 rounded-xl border border-line object-cover"
                     />
-                    <p className="text-xs text-ink/50">
-                      Pratinjau hanya tersedia di sesi ini; beri keterangan di
-                      catatan bila perlu.
+                    <p className="text-xs text-navy/55">
+                      Foto referensi akan otomatis diunggah ke studio saat kamu
+                      mengonfirmasi booking.
                     </p>
                   </div>
                 )}
                 {errors.file && (
-                  <p role="alert" className="mt-1 text-xs font-medium">
+                  <p role="alert" className="mt-1 text-xs font-medium text-plum">
                     {errors.file}
                   </p>
                 )}
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="catatan" className="block text-sm font-medium">
+                <label htmlFor="catatan" className="block text-sm font-medium text-navy">
                   Catatan khusus{" "}
-                  <span className="font-normal text-ink/50">
+                  <span className="font-normal text-navy/50">
                     (alergi, kuku sensitif, dll.)
                   </span>
                 </label>
                 <textarea
                   id="catatan"
                   rows={3}
-                  className="mt-1 w-full resize-y rounded-xl border border-ink/15 bg-white px-3 py-2.5 text-sm"
+                  className="mt-1.5 w-full resize-y rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
                   value={draft.notes ?? ""}
                   onChange={(e) => update({ notes: e.target.value })}
                 />
@@ -619,49 +875,51 @@ export function BookingWizard() {
 
         {/* ---- Langkah 5: Ringkasan & DP ---- */}
         {step === 5 && service && (
-          <section aria-labelledby="step-konfirmasi" className="mt-6">
-            <h2 id="step-konfirmasi" className="text-balance font-display text-2xl">
+          <section aria-labelledby="step-konfirmasi">
+            <h2 id="step-konfirmasi" className="font-display text-2xl font-semibold text-navy">
               Ringkasan booking
             </h2>
-            <div className="mt-4 rounded-2xl border border-ink/10 bg-white p-5">
-              <dl className="space-y-2 text-sm">
+            <div className="mt-5 rounded-2xl border border-line bg-porcelain p-5">
+              <dl className="space-y-3 text-sm">
                 <div className="flex justify-between gap-4">
-                  <dt className="text-ink/50">Layanan</dt>
-                  <dd className="text-right">
+                  <dt className="text-navy/55">Layanan</dt>
+                  <dd className="text-right font-medium text-navy">
                     {service.name}
-                    <span className="block font-mono text-[11px] text-ink/50">
+                    <span className="block font-mono text-[11px] font-normal text-navy/50">
                       ±{service.duration_minutes} mnt
                     </span>
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-ink/50">Stilis</dt>
-                  <dd className="text-right">
+                  <dt className="text-navy/55">Stilis</dt>
+                  <dd className="text-right font-medium text-navy">
                     {draft.artistId === "any" ? "Any Available Artist" : artist?.name}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-ink/50">Jadwal</dt>
-                  <dd className="text-right">
+                  <dt className="text-navy/55">Jadwal</dt>
+                  <dd className="text-right text-navy">
                     {dateLong(draft.date!)} ·{" "}
                     <span className="font-mono">{timeLabel(draft.time!)}</span>
                   </dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-ink/50">Referensi</dt>
-                  <dd className="text-right text-xs">{refName || "—"}</dd>
+                  <dt className="text-navy/55">Referensi</dt>
+                  <dd className="text-right text-xs text-navy/75">{refName || "—"}</dd>
                 </div>
-                <div className="flex justify-between gap-4 border-t border-ink/10 pt-3">
-                  <dt>Total</dt>
-                  <dd className="font-mono tabular-nums">{rupiah(service.price)}</dd>
+                <div className="flex justify-between gap-4 border-t border-line pt-3">
+                  <dt className="font-medium text-navy">Total</dt>
+                  <dd className="font-mono font-semibold tabular-nums text-navy">
+                    {rupiah(service.price)}
+                  </dd>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <dt className="text-camel">DP saat booking (40%)</dt>
+                  <dt className="font-medium text-plum">DP saat booking (40%)</dt>
                   <dd className="text-right">
-                    <span className="font-medium font-mono tabular-nums text-camel">
+                    <span className="font-mono font-semibold tabular-nums text-plum">
                       {rupiah(Math.round(service.price * DP_RATE))}
                     </span>
-                    <span className="block font-mono text-[11px] text-ink/50">
+                    <span className="block font-mono text-[11px] text-navy/55">
                       sisa di studio (
                       {rupiah(service.price - Math.round(service.price * DP_RATE))})
                     </span>
@@ -672,49 +930,127 @@ export function BookingWizard() {
             {errors.slot && (
               <p
                 role="alert"
-                className="mt-3 flex items-start gap-2 rounded-xl bg-camel/15 p-3 text-xs"
+                className="mt-4 flex items-start gap-2 rounded-xl bg-plum-soft p-3.5 text-xs font-medium text-plum"
               >
-                <AlertTriangle
-                  size={14}
-                  className="mt-0.5 shrink-0 text-camel"
-                  aria-hidden="true"
-                />
+                <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
                 {errors.slot}
               </p>
             )}
           </section>
         )}
+          </motion.div>
+        </AnimatePresence>
+
+        {/* Nav bawah wizard */}
+        <div className="mt-8 flex items-center justify-between gap-3 border-t border-line pt-5">
+          <button
+            type="button"
+            onClick={back}
+            disabled={step === 1}
+            className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-medium text-navy transition-colors hover:bg-mist disabled:opacity-40"
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+            Kembali
+          </button>
+          {step < 5 ? (
+            <button
+              type="button"
+              onClick={next}
+              className="inline-flex items-center gap-1 rounded-full bg-cobalt px-6 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep"
+            >
+              Lanjut
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void confirmBooking()}
+              className="inline-flex items-center gap-2 rounded-full bg-cobalt px-6 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep disabled:opacity-60"
+            >
+              {submitting && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
+              {submitting ? "Menyimpan..." : "Buat Booking & Bayar DP"}
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Nav bawah wizard */}
-      <div className="mt-6 flex items-center justify-between gap-3 border-t border-ink/10 pt-4">
-        <button
-          type="button"
-          onClick={back}
-          disabled={step === 1}
-          className="inline-flex items-center gap-1 rounded-full border border-ink/15 px-4 py-2.5 text-sm disabled:opacity-40"
-        >
-          <ChevronLeft size={16} aria-hidden="true" />
-          Kembali
-        </button>
-        {step < 5 ? (
-          <button
-            type="button"
-            onClick={next}
-            className="inline-flex items-center gap-1 rounded-full bg-ink px-5 py-2.5 text-sm text-paper transition-colors duration-150 hover:bg-blush-deep"
-          >
-            Lanjut
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
+      {/* Live Sticky Summary Sidebar */}
+      <aside
+        aria-label="Ringkasan pilihan sementara"
+        className="sticky top-24 rounded-3xl border border-line bg-surface p-6"
+      >
+        <p className="font-mono text-[11px] uppercase tracking-wider text-cobalt">
+          Ringkasan Pilihan
+        </p>
+
+        {service ? (
+          <div className="mt-4 flex items-center gap-3.5 border-b border-line pb-4">
+            <div className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-mist">
+              <Image
+                src={service.image_url ?? "/images/cat-gel-polish.jpg"}
+                alt={service.name}
+                fill
+                sizes="64px"
+                className="object-cover"
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate font-display text-base font-semibold text-navy">
+                {service.name}
+              </p>
+              <p className="font-mono text-xs text-navy/55">
+                {service.category} · ±{service.duration_minutes} mnt
+              </p>
+            </div>
+          </div>
         ) : (
-          <button
-            type="button"
-            onClick={confirmBooking}
-            className="rounded-full bg-ink px-5 py-2.5 text-sm text-paper transition-colors duration-150 hover:bg-blush-deep"
-          >
-            Buat Booking & Bayar DP
-          </button>
+          <p className="mt-3 border-b border-line pb-4 text-sm text-navy/50">
+            Pilih layanan di langkah 1 untuk melihat estimasi harga & DP.
+          </p>
         )}
+
+        <dl className="mt-4 space-y-3 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-navy/55">Stilis</dt>
+            <dd className="text-right font-medium text-navy">
+              {draft.artistId === "any"
+                ? "Any Available Artist"
+                : artist?.name ?? "Belum dipilih"}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-navy/55">Jadwal</dt>
+            <dd className="text-right text-navy">
+              {draft.date ? (
+                <>
+                  {dateLabel(draft.date)}
+                  {draft.time ? (
+                    <>
+                      {" · "}
+                      <span className="font-mono">{timeLabel(draft.time)}</span>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                <span className="text-navy/45">Belum dipilih</span>
+              )}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-3 border-t border-line pt-3">
+            <dt className="font-medium text-navy">Total</dt>
+            <dd className="font-mono font-semibold tabular-nums text-navy">
+              {service ? rupiah(service.price) : "—"}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="font-medium text-plum">DP (40%)</dt>
+            <dd className="font-mono font-semibold tabular-nums text-plum">
+              {service ? rupiah(Math.round(service.price * DP_RATE)) : "—"}
+            </dd>
+          </div>
+        </dl>
+      </aside>
       </div>
     </div>
   );
