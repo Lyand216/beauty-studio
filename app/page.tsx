@@ -8,7 +8,7 @@ import {
   MapPin,
   MessageCircle,
 } from "lucide-react";
-import { ARTISTS, PROMOS, SERVICES, TESTIMONIALS } from "@/lib/data";
+import { ARTISTS, SERVICES, TESTIMONIALS } from "@/lib/data";
 import { OPEN_HOURS, STUDIO, rupiah } from "@/lib/format";
 import {
   HeroItem,
@@ -134,44 +134,6 @@ export default function HomePage() {
 
       {/* Smooth Compositor-Only Atelier Marquee */}
       <StudioMarquee />
-
-      {/* Full-Width Promo Band */}
-      <section aria-label="Promo aktif" className="w-full border-b border-line bg-surface">
-        <div className="grid w-full divide-y divide-line md:grid-cols-2 md:divide-x md:divide-y-0">
-          {PROMOS.map((promo, i) => (
-            <ScrollReveal
-              key={promo.title}
-              delay={i * 0.08}
-              y={14}
-              className="flex items-baseline justify-between gap-6 px-5 py-6 sm:px-8 lg:px-12 xl:px-16"
-            >
-              <div>
-                <p
-                  className={
-                    i === 0
-                      ? "font-mono text-[11px] uppercase tracking-wider text-cobalt"
-                      : "font-mono text-[11px] uppercase tracking-wider text-plum"
-                  }
-                >
-                  Penawaran Studio
-                </p>
-                <p className="mt-1 font-display text-lg font-semibold text-navy">
-                  {promo.title}
-                </p>
-                <p className="mt-0.5 text-pretty text-sm text-navy/65">
-                  {promo.detail}
-                </p>
-              </div>
-              <Link
-                href="/booking"
-                className="shrink-0 font-mono text-xs font-medium text-navy underline underline-offset-4 transition-colors hover:text-cobalt"
-              >
-                Pakai
-              </Link>
-            </ScrollReveal>
-          ))}
-        </div>
-      </section>
 
       {/* Full-Width Layanan Utama — Staggered Editorial Gallery */}
       <section className="w-full px-5 py-20 sm:px-8 lg:px-12 xl:px-16">
