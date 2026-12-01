@@ -73,6 +73,15 @@ export function timeLabel(time: string): string {
   return time.replace(":", ".");
 }
 
+/** "14:00" + 75 → "15.15" */
+export function endTimeLabel(time: string, durationMinutes: number): string {
+  const [h, m] = time.split(":").map(Number);
+  const total = (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0) + durationMinutes;
+  const endH = String(Math.floor(total / 60)).padStart(2, "0");
+  const endM = String(total % 60).padStart(2, "0");
+  return `${endH}.${endM}`;
+}
+
 export function toISODate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");

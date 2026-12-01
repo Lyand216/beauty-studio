@@ -133,11 +133,7 @@ export function ArtistLoginForm() {
         <p className="mt-5 text-center text-xs text-navy/55">
           Pengelola studio?{" "}
           <Link href="/admin/login" className="font-medium text-cobalt underline underline-offset-4">
-            Masuk sebagai Admin
-          </Link>{" "}
-          ·{" "}
-          <Link href="/" className="font-medium text-cobalt underline underline-offset-4">
-            Beranda
+            Masuk sebagai Admin / Owner
           </Link>
         </p>
       </div>

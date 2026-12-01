@@ -6,18 +6,33 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Ban,
-  Database,
+  CalendarCheck,
+  CalendarOff,
+  CheckCircle2,
+  Clock,
+  LayoutDashboard,
   Lock,
-  LogOut,
+  MessageCircle,
   Pencil,
   Plus,
-  RefreshCw,
+  Search,
+  Sparkles,
+  TrendingUp,
   Trash2,
   X,
 } from "lucide-react";
 import { SERVICES } from "@/lib/data";
-import { dateLabel, dateLong, rupiah, timeLabel, toISODate } from "@/lib/format";
-import { buildSlots, upcomingDates } from "@/lib/slots";
+import {
+  HOURS_SLOTS,
+  dateLabel,
+  dateLong,
+  endTimeLabel,
+  rupiah,
+  timeLabel,
+  toISODate,
+  waLink,
+} from "@/lib/format";
+import { upcomingDates } from "@/lib/slots";
 import {
   addBlockedSlot,
   refreshStore,
@@ -28,34 +43,24 @@ import {
   useBlockedSlots,
   useBookings,
   useServiceOverride,
-  useStorageMode,
   useSyncStatus,
 } from "@/lib/store";
 import { useMounted } from "@/lib/hooks";
 import {
   SERVICE_CATEGORIES,
+  type Booking,
   type BookingStatus,
   type Service,
   type ServiceCategory,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "@/components/BrandLogo";
 import { StatusBadge, STATUS_LABELS } from "@/components/StatusBadge";
+import {
+  DashboardShell,
+  type DashboardNavItem,
+} from "@/components/dashboard/DashboardShell";
 import { ConfirmDialog } from "./ConfirmDialog";
-
-const NEXT_STATUS: Partial<Record<BookingStatus, BookingStatus[]>> = {
-  pending: ["confirmed", "cancelled"],
-  confirmed: ["completed", "cancelled"],
-};
-
-const TRANSITION_ACTION: Record<
-  BookingStatus,
-  Partial<Record<BookingStatus, string>>
-> = {
-  pending: { confirmed: "Konfirmasi", cancelled: "Batalkan" },
-  confirmed: { completed: "Tandai selesai", cancelled: "Batalkan" },
-  completed: {},
-  cancelled: {},
-};
 
 interface AdminIdentity {
   email: string;
@@ -63,33 +68,66 @@ interface AdminIdentity {
   role: "owner" | "admin";
 }
 
+type AdminTab = "overview" | "schedule" | "blocked" | "services" | "analytics";
+
+const TAB_META: Record<AdminTab, { title: string; description: string }> = {
+  overview: {
+    title: "Ringkasan Studio",
+    description: "Pantau antrean konfirmasi dan jadwal terbooking terdekat.",
+  },
+  schedule: {
+    title: "Jadwal Terbooking",
+    description: "Hanya menampilkan hari, tanggal, dan jam yang memiliki reservasi.",
+  },
+  blocked: {
+    title: "Blokir Slot & Libur",
+    description: "Tutup jam tertentu untuk satu stilis atau seluruh studio.",
+  },
+  services: {
+    title: "Layanan & Harga",
+    description: "Kelola daftar layanan, durasi pengerjaan, dan harga katalog.",
+  },
+  analytics: {
+    title: "Laporan Bisnis",
+    description: "Ringkasan omzet, DP masuk, dan performa stilis serta kategori.",
+  },
+};
+
 export function AdminDashboard() {
   const router = useRouter();
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [sessionUser, setSessionUser] = useState<AdminIdentity | null>(null);
+  const [activeTab, setActiveTab] = useState<AdminTab>("overview");
 
   const bookings = useBookings();
   const blocked = useBlockedSlots();
   const serviceOverride = useServiceOverride();
   const services = serviceOverride ?? SERVICES;
   const artists = useArtists();
-  const storageMode = useStorageMode();
   const syncStatus = useSyncStatus();
 
+  // Schedule filters (strictly booked dates & times)
+  const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<BookingStatus | "all">("all");
   const [artistFilter, setArtistFilter] = useState<string>("all");
-  const [dateFilter, setDateFilter] = useState<string>("");
+  const [dateScope, setDateScope] = useState<"upcoming" | "all">("upcoming");
+  const [selectedDate, setSelectedDate] = useState<string>("all");
+  const [confirmCancel, setConfirmCancel] = useState<Booking | null>(null);
 
+  // Blocked slots form
   const [blockDate, setBlockDate] = useState<string>("");
   const [blockTime, setBlockTime] = useState<string>("");
   const [blockArtist, setBlockArtist] = useState<string>("all");
+  const [blockReason, setBlockReason] = useState<string>("");
 
+  // Services CRUD
+  const [serviceCatFilter, setServiceCatFilter] = useState<ServiceCategory | "all">("all");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<Partial<Service>>({});
   const [adding, setAdding] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<Service | null>(null);
-  const [flash, setFlash] = useState("");
+  const [confirmDeleteService, setConfirmDeleteService] = useState<Service | null>(null);
 
+  const [flash, setFlash] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const mounted = useMounted();
 
   useEffect(() => {
@@ -121,20 +159,21 @@ export function AdminDashboard() {
     };
   }, []);
 
-  function requireFlash(msg: string) {
-    setFlash(msg);
-    window.setTimeout(() => setFlash(""), 3000);
+  function showFlash(text: string, type: "ok" | "err" = "ok") {
+    setFlash({ text, type });
+    window.setTimeout(() => setFlash(null), 3200);
   }
 
   if (!mounted || checkingAuth) {
     return (
-      <div className="mt-6 h-40 animate-pulse rounded-2xl bg-mist" aria-hidden="true" />
+      <div className="flex min-h-dvh items-center justify-center bg-porcelain px-4">
+        <div className="w-full max-w-md space-y-3">
+          <div className="h-12 animate-pulse rounded-2xl bg-mist" />
+          <div className="h-36 animate-pulse rounded-3xl bg-mist" />
+        </div>
+      </div>
     );
   }
-
-  const today = toISODate(new Date());
-  const dates = upcomingDates(14);
-  const activeDate = dateFilter || today;
 
   async function handleAdminLogout() {
     await fetch("/api/auth/admin", { method: "DELETE" });
@@ -143,74 +182,140 @@ export function AdminDashboard() {
     router.push("/admin/login");
   }
 
-  /* ---------- Gerbang autentikasi pengelola ---------- */
+  /* ---------- Standalone Auth Required Card ---------- */
   if (!sessionUser) {
     return (
-      <div className="mt-8 max-w-md rounded-3xl border border-dashed border-line bg-surface p-8 text-center">
-        <span className="mx-auto flex size-11 items-center justify-center rounded-xl bg-mist text-cobalt">
-          <Lock size={19} aria-hidden="true" />
-        </span>
-        <h2 className="mt-4 font-display text-2xl font-semibold text-navy">
-          Akses Pengelola Diperlukan
-        </h2>
-        <p className="mt-1.5 text-pretty text-sm text-navy/65">
-          Masuk dengan akun Owner atau Admin yang terdaftar untuk mengelola
-          reservasi, jadwal, dan katalog layanan.
-        </p>
-        <Link
-          href="/admin/login"
-          className="mt-5 inline-flex items-center justify-center rounded-full bg-cobalt px-6 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep"
-        >
-          Masuk ke Portal Pengelola
-        </Link>
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-porcelain px-4 py-10">
+        <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 text-center shadow-sm">
+          <div className="mx-auto flex w-fit items-center gap-2.5">
+            <BrandLogo />
+            <span className="font-display text-base font-bold tracking-tight text-navy">
+              BEAUTY STUDIO
+            </span>
+          </div>
+          <span className="mx-auto mt-6 flex size-12 items-center justify-center rounded-2xl bg-mist text-cobalt">
+            <Lock size={20} aria-hidden="true" />
+          </span>
+          <h1 className="mt-4 font-display text-2xl font-semibold text-navy">
+            Akses Pengelola Diperlukan
+          </h1>
+          <p className="mt-1.5 text-pretty text-sm text-navy/65">
+            Masuk dengan akun Owner atau Admin yang terdaftar untuk mengelola
+            jadwal terbooking, layanan, dan laporan studio.
+          </p>
+          <Link
+            href="/admin/login"
+            className="mt-6 inline-flex w-full items-center justify-center rounded-full bg-cobalt px-6 py-3 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep"
+          >
+            Masuk ke Portal Pengelola
+          </Link>
+        </div>
       </div>
     );
   }
 
-  /* ---------- Statistik ---------- */
-  const bookingsToday = bookings.filter((b) => b.booking_date === today);
-  const revenueToday = bookingsToday
-    .filter((b) => b.status !== "cancelled")
-    .reduce(
-      (sum, b) => sum + (b.status === "completed" ? b.total_price : b.dp_amount),
-      0,
-    );
-  const slotsToday = buildSlots(activeDate, bookings, blocked, services, 60, artists);
-  const filledSlots = slotsToday.filter((s) => s.is_booked).length;
-  const pendingCount = bookings.filter((b) => b.status === "pending").length;
+  const today = toISODate(new Date());
+  const blockableDates = upcomingDates(30, true);
+  const serviceMap = new Map(services.map((s) => [s.id, s]));
+  const artistMap = new Map(artists.map((a) => [a.id, a]));
 
-  const filteredBookings = bookings
+  /* ---------- Overview & Executive Metrics ---------- */
+  const upcomingActive = bookings
+    .filter((b) => b.booking_date >= today && b.status !== "cancelled")
+    .sort((a, b) =>
+      a.booking_date === b.booking_date
+        ? a.booking_time.localeCompare(b.booking_time)
+        : a.booking_date.localeCompare(b.booking_date),
+    );
+  const pendingBookings = bookings.filter((b) => b.status === "pending");
+  const confirmedBookings = bookings.filter((b) => b.status === "confirmed");
+  const completedBookings = bookings.filter((b) => b.status === "completed");
+  const cancelledBookings = bookings.filter((b) => b.status === "cancelled");
+
+  const completedRevenue = completedBookings.reduce((s, b) => s + b.total_price, 0);
+  const confirmedDpRevenue = confirmedBookings.reduce((s, b) => s + b.dp_amount, 0);
+  const recordedRevenue = completedRevenue + confirmedDpRevenue;
+  const remainingStudioBalance = confirmedBookings.reduce(
+    (s, b) => s + Math.max(0, b.total_price - b.dp_amount),
+    0,
+  );
+
+  /* ---------- Booked-Only Schedule Filtering ---------- */
+  const qLower = searchQuery.trim().toLowerCase();
+  const baseScheduleBookings = bookings
+    .filter((b) => (dateScope === "upcoming" ? b.booking_date >= today : true))
     .filter((b) => statusFilter === "all" || b.status === statusFilter)
     .filter((b) => artistFilter === "all" || b.artist_id === artistFilter)
-    .filter((b) => b.booking_date === activeDate)
-    .sort((a, b) => a.booking_time.localeCompare(b.booking_time));
+    .filter((b) => {
+      if (!qLower) return true;
+      return (
+        b.booking_code.toLowerCase().includes(qLower) ||
+        b.customer_name.toLowerCase().includes(qLower) ||
+        b.customer_phone.toLowerCase().includes(qLower)
+      );
+    })
+    .sort((a, b) =>
+      a.booking_date === b.booking_date
+        ? a.booking_time.localeCompare(b.booking_time)
+        : a.booking_date.localeCompare(b.booking_date),
+    );
 
+  // Strictly ONLY dates that have matching bookings
+  const bookedDates = Array.from(
+    new Set(baseScheduleBookings.map((b) => b.booking_date)),
+  ).sort();
+  const countByDate = new Map<string, number>();
+  for (const b of baseScheduleBookings) {
+    countByDate.set(b.booking_date, (countByDate.get(b.booking_date) ?? 0) + 1);
+  }
+
+  const effectiveSelectedDate =
+    selectedDate !== "all" && bookedDates.includes(selectedDate)
+      ? selectedDate
+      : "all";
+
+  const visibleScheduleBookings =
+    effectiveSelectedDate === "all"
+      ? baseScheduleBookings
+      : baseScheduleBookings.filter((b) => b.booking_date === effectiveSelectedDate);
+
+  const groupedSchedule = new Map<string, Booking[]>();
+  for (const b of visibleScheduleBookings) {
+    const arr = groupedSchedule.get(b.booking_date) ?? [];
+    arr.push(b);
+    groupedSchedule.set(b.booking_date, arr);
+  }
+
+  /* ---------- Actions ---------- */
   async function setStatus(id: string, status: BookingStatus) {
     try {
       await updateBookingStatus(id, status);
-      requireFlash(`Booking diperbarui ke "${STATUS_LABELS[status]}"`);
+      showFlash(`Booking diperbarui ke "${STATUS_LABELS[status]}".`);
     } catch (err) {
-      requireFlash(
+      showFlash(
         err instanceof Error ? err.message : "Gagal memperbarui status booking.",
+        "err",
       );
     }
   }
 
-  async function addBlocked() {
-    const chosenDate = blockDate || dates[0];
+  async function handleAddBlocked() {
+    const chosenDate = blockDate || blockableDates[0];
     if (!chosenDate || !blockTime) return;
     try {
       await addBlockedSlot({
         artist_id: blockArtist,
         date: chosenDate,
         time_slot: blockTime,
-        reason: "Diblokir pengelola",
+        reason: blockReason.trim() || "Diblokir pengelola",
       });
       setBlockTime("");
-      requireFlash("Slot diblokir.");
+      setBlockReason("");
+      showFlash("Slot berhasil diblokir.");
     } catch (err) {
-      requireFlash(
+      showFlash(
         err instanceof Error ? err.message : "Gagal memblokir slot.",
+        "err",
       );
     }
   }
@@ -218,536 +323,1067 @@ export function AdminDashboard() {
   async function handleUnblock(id: string) {
     try {
       await removeBlockedSlot(id);
-      requireFlash("Blokir slot dibuka.");
+      showFlash("Blokir slot dibuka kembali.");
     } catch (err) {
-      requireFlash(
+      showFlash(
         err instanceof Error ? err.message : "Gagal membuka blokir slot.",
+        "err",
       );
     }
   }
 
-  async function saveService(next: Service[], successMsg: string) {
+  async function saveServicesList(next: Service[], successMsg: string) {
     try {
       await saveServiceOverride(next);
-      requireFlash(successMsg);
+      showFlash(successMsg);
       return true;
     } catch (err) {
-      requireFlash(
+      showFlash(
         err instanceof Error ? err.message : "Gagal menyimpan layanan.",
+        "err",
       );
       return false;
     }
   }
 
+  /* ---------- Sidebar Navigation Items ---------- */
+  const navItems: DashboardNavItem[] = [
+    {
+      id: "overview",
+      label: "Ringkasan",
+      icon: <LayoutDashboard size={17} aria-hidden="true" />,
+    },
+    {
+      id: "schedule",
+      label: "Jadwal Terbooking",
+      icon: <CalendarCheck size={17} aria-hidden="true" />,
+      badge: pendingBookings.length,
+    },
+    {
+      id: "blocked",
+      label: "Blokir Slot",
+      icon: <CalendarOff size={17} aria-hidden="true" />,
+      badge: blocked.length,
+    },
+    {
+      id: "services",
+      label: "Layanan & Harga",
+      icon: <Sparkles size={17} aria-hidden="true" />,
+    },
+    ...(sessionUser.role === "owner"
+      ? [
+          {
+            id: "analytics",
+            label: "Laporan Bisnis",
+            icon: <TrendingUp size={17} aria-hidden="true" />,
+          },
+        ]
+      : []),
+  ];
+
+  const meta = TAB_META[activeTab];
+  const filteredServices =
+    serviceCatFilter === "all"
+      ? services
+      : services.filter((s) => s.category === serviceCatFilter);
+
   return (
-    <div className="mt-6 space-y-10">
-      {/* Storage status banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3 text-xs">
-        <div className="flex items-center gap-2.5">
-          <Database
-            size={15}
-            className={storageMode === "supabase" ? "text-cobalt" : "text-plum"}
-            aria-hidden="true"
-          />
-          {storageMode === "supabase" ? (
-            <span className="font-medium text-navy">
-              Database-First · Supabase PostgreSQL{" "}
-              <span className="font-mono text-navy/55">({syncStatus})</span>
-            </span>
-          ) : (
-            <span className="font-medium text-plum">
-              Supabase belum dikonfigurasi — periksa environment variables.
-            </span>
+    <DashboardShell
+      portalLabel={sessionUser.role === "owner" ? "Owner Workspace" : "Admin Studio"}
+      pageTitle={meta.title}
+      pageDescription={meta.description}
+      navItems={navItems}
+      activeNav={activeTab}
+      onSelectNav={(id) => setActiveTab(id as AdminTab)}
+      user={{
+        name: sessionUser.name,
+        email: sessionUser.email,
+        roleLabel: sessionUser.role === "owner" ? "Owner" : "Admin",
+      }}
+      syncStatus={syncStatus}
+      onRefresh={() => void refreshStore()}
+      onLogout={() => void handleAdminLogout()}
+    >
+      {flash && (
+        <div
+          role="status"
+          className={cn(
+            "mb-6 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium",
+            flash.type === "err"
+              ? "border-cobalt/35 bg-mist text-cobalt"
+              : "border-plum/30 bg-plum-soft text-plum",
           )}
-          <span className="hidden rounded-full bg-mist px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-wider text-cobalt sm:inline-flex">
-            {sessionUser.role} · {sessionUser.email}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          {storageMode === "supabase" && (
-            <button
-              type="button"
-              onClick={() => void refreshStore()}
-              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-porcelain px-3 py-1.5 text-xs font-medium text-navy transition-colors hover:bg-mist"
-            >
-              <RefreshCw
-                size={12}
-                className={syncStatus === "syncing" ? "animate-spin" : ""}
-                aria-hidden="true"
-              />
-              Muat ulang
-            </button>
-          )}
+        >
+          <span>{flash.text}</span>
           <button
             type="button"
-            onClick={() => void handleAdminLogout()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-porcelain px-3 py-1.5 text-xs font-medium text-navy transition-colors hover:bg-mist"
+            onClick={() => setFlash(null)}
+            aria-label="Tutup notifikasi"
+            className="rounded-lg p-1 opacity-70 hover:opacity-100"
           >
-            <LogOut size={13} aria-hidden="true" />
-            Keluar
+            <X size={14} />
           </button>
         </div>
-      </div>
-
-      {flash && (
-        <p
-          role="status"
-          className="rounded-xl border border-cobalt/25 bg-mist px-4 py-3 text-sm font-medium text-cobalt"
-        >
-          {flash}
-        </p>
       )}
 
-      {/* Statistik */}
-      <section aria-labelledby="statistik">
-        <h2 id="statistik" className="font-display text-2xl font-semibold text-navy">
-          Ringkasan hari ini, {dateLong(today)}
-        </h2>
-        <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            { label: "Booking hari ini", value: String(bookingsToday.length) },
-            { label: "Pendapatan hari ini*", value: rupiah(revenueToday) },
-            {
-              label: `Slot terisi / kosong (${dateLabel(activeDate)})`,
-              value: `${filledSlots} / ${slotsToday.length - filledSlots}`,
-            },
-            { label: "Menunggu konfirmasi", value: String(pendingCount) },
-          ].map((stat) => (
-            <li
-              key={stat.label}
-              className="rounded-2xl border border-line bg-surface p-5 shadow-2xs"
-            >
-              <p className="text-xs text-navy/60">{stat.label}</p>
-              <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-navy">
-                {stat.value}
+      {/* ==================== TAB 1: RINGKASAN ==================== */}
+      {activeTab === "overview" && (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xs">
+              <p className="text-xs font-medium text-navy/60">
+                Booking Aktif Mendatang
               </p>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-[11px] text-navy/50">
-          * Pendapatan = DP untuk booking berjalan, total untuk yang selesai.
-        </p>
-      </section>
+              <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-navy">
+                {upcomingActive.length}
+              </p>
+              <p className="mt-1 text-xs text-navy/50">
+                Pada {new Set(upcomingActive.map((b) => b.booking_date)).size} tanggal terbooking
+              </p>
+            </div>
 
-      {/* Manajemen booking */}
-      <section aria-labelledby="jadwal">
-        <h2 id="jadwal" className="font-display text-2xl font-semibold text-navy">
-          Jadwal & status booking
-        </h2>
-
-        <div className="mt-4 flex gap-1.5 overflow-x-auto pb-1">
-          {dates.map((iso) => (
             <button
-              key={iso}
               type="button"
-              aria-pressed={activeDate === iso}
-              onClick={() => setDateFilter(iso)}
-              className={cn(
-                "shrink-0 rounded-xl border px-3 py-2 font-mono text-xs transition-colors duration-150",
-                activeDate === iso
-                  ? "border-cobalt bg-cobalt text-surface"
-                  : "border-line bg-surface text-navy hover:bg-mist",
-              )}
+              onClick={() => {
+                setStatusFilter("pending");
+                setDateScope("upcoming");
+                setSelectedDate("all");
+                setActiveTab("schedule");
+              }}
+              className="rounded-2xl border border-line bg-surface p-5 text-left shadow-2xs transition-colors hover:border-cobalt/40 hover:bg-mist/30"
             >
-              {dateLabel(iso)}
+              <p className="text-xs font-medium text-navy/60">
+                Menunggu Konfirmasi
+              </p>
+              <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-cobalt">
+                {pendingBookings.length}
+              </p>
+              <p className="mt-1 text-xs font-medium text-cobalt">
+                Klik untuk tinjau antrean →
+              </p>
             </button>
-          ))}
-        </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-          <label className="flex items-center gap-2 text-xs">
-            <span className="text-navy/60">Stilis</span>
-            <select
-              value={artistFilter}
-              onChange={(e) => setArtistFilter(e.target.value)}
-              className="rounded-xl border border-line bg-surface px-3 py-1.5 text-navy"
-            >
-              <option value="all">Semua stilis</option>
-              {artists.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-2 text-xs">
-            <span className="text-navy/60">Status</span>
-            <select
-              value={statusFilter}
-              onChange={(e) =>
-                setStatusFilter(e.target.value as BookingStatus | "all")
-              }
-              className="rounded-xl border border-line bg-surface px-3 py-1.5 text-navy"
-            >
-              <option value="all">Semua status</option>
-              {SERVICE_CATEGORIES.length > 0 &&
-                Object.entries(STATUS_LABELS).map(([value, label]) => (
+            <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xs">
+              <p className="text-xs font-medium text-navy/60">
+                Pendapatan Tercatat
+              </p>
+              <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-navy sm:text-3xl">
+                {rupiah(recordedRevenue)}
+              </p>
+              <p className="mt-1 text-xs text-navy/50">
+                Lunas + DP terkonfirmasi
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xs">
+              <p className="text-xs font-medium text-navy/60">Layanan Selesai</p>
+              <p className="mt-2 font-mono text-3xl font-semibold tabular-nums text-plum">
+                {completedBookings.length}
+              </p>
+              <p className="mt-1 text-xs text-navy/50">
+                Dari {bookings.length} total reservasi
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
+            {/* Nearest Booked Slots */}
+            <section className="rounded-3xl border border-line bg-surface p-5 shadow-2xs sm:p-6">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-navy">
+                    Jadwal Terbooking Terdekat
+                  </h2>
+                  <p className="text-xs text-navy/55">
+                    Slot aktif yang sudah memiliki reservasi
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("all");
+                    setDateScope("upcoming");
+                    setActiveTab("schedule");
+                  }}
+                  className="rounded-full border border-line bg-porcelain px-3.5 py-1.5 text-xs font-medium text-navy transition-colors hover:border-cobalt/40 hover:text-cobalt"
+                >
+                  Lihat semua
+                </button>
+              </div>
+
+              {upcomingActive.length === 0 ? (
+                <div className="mt-5 rounded-2xl border border-dashed border-line bg-porcelain p-8 text-center">
+                  <p className="text-sm text-navy/60">
+                    Belum ada jadwal terbooking mendatang.
+                  </p>
+                </div>
+              ) : (
+                <ul className="mt-4 divide-y divide-line/70">
+                  {upcomingActive.slice(0, 6).map((b) => {
+                    const svc = serviceMap.get(b.service_id);
+                    const art = artistMap.get(b.artist_id);
+                    const dur = svc?.duration_minutes ?? 60;
+                    return (
+                      <li
+                        key={b.id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-1 last:pb-1"
+                      >
+                        <div className="flex min-w-0 items-center gap-3.5">
+                          <div className="rounded-xl bg-mist px-3 py-2 text-center">
+                            <p className="font-mono text-[11px] font-medium text-cobalt">
+                              {dateLabel(b.booking_date)}
+                            </p>
+                            <p className="font-mono text-xs font-semibold text-navy">
+                              {timeLabel(b.booking_time)}
+                            </p>
+                          </div>
+                          <div className="min-w-0">
+                            <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-navy">
+                              <span className="truncate">{b.customer_name}</span>
+                              <StatusBadge status={b.status} />
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-navy/60">
+                              {svc?.name ?? "—"} (±{dur} mnt) · {art?.name ?? "—"} ·{" "}
+                              <span className="font-mono">{b.booking_code}</span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {b.status === "pending" && (
+                          <button
+                            type="button"
+                            onClick={() => void setStatus(b.id, "confirmed")}
+                            className="shrink-0 rounded-full bg-cobalt px-3.5 py-1.5 text-xs font-semibold text-surface transition-colors hover:bg-cobalt-deep"
+                          >
+                            Konfirmasi
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            {/* Stylist Load */}
+            <section className="rounded-3xl border border-line bg-surface p-5 shadow-2xs sm:p-6">
+              <h2 className="font-display text-lg font-semibold text-navy">
+                Beban Jadwal Stilis
+              </h2>
+              <p className="text-xs text-navy/55">
+                Jumlah booking aktif mendatang per stilis
+              </p>
+              <ul className="mt-5 space-y-4">
+                {artists.map((a) => {
+                  const count = upcomingActive.filter(
+                    (b) => b.artist_id === a.id,
+                  ).length;
+                  const pct =
+                    upcomingActive.length > 0
+                      ? Math.round((count / upcomingActive.length) * 100)
+                      : 0;
+                  return (
+                    <li key={a.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-sm">
+                        <div className="flex items-center gap-2.5">
+                          <div className="relative size-7 shrink-0 overflow-hidden rounded-full border border-line bg-mist">
+                            <Image
+                              src={a.avatar_url || "/images/artist-larissa.jpg"}
+                              alt={a.name}
+                              fill
+                              sizes="28px"
+                              className="object-cover"
+                            />
+                          </div>
+                          <span className="font-medium text-navy">{a.name}</span>
+                        </div>
+                        <span className="font-mono text-xs font-semibold tabular-nums text-cobalt">
+                          {count} slot
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-porcelain">
+                        <div
+                          className="h-full rounded-full bg-cobalt transition-all duration-300"
+                          style={{ width: `${Math.max(count > 0 ? 10 : 0, pct)}%` }}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 2: JADWAL TERBOOKING ==================== */}
+      {activeTab === "schedule" && (
+        <div className="space-y-6">
+          {/* Filters Toolbar */}
+          <div className="rounded-3xl border border-line bg-surface p-4 shadow-2xs sm:p-5">
+            <div className="grid gap-3 md:grid-cols-[1fr_auto_auto_auto]">
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-navy/45"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari kode booking, nama pelanggan, atau WA..."
+                  className="w-full rounded-xl border border-line bg-porcelain py-2.5 pl-10 pr-3.5 text-sm text-navy placeholder:text-navy/40 focus:border-cobalt focus:bg-surface"
+                />
+              </div>
+
+              <select
+                aria-label="Filter rentang waktu"
+                value={dateScope}
+                onChange={(e) => {
+                  setDateScope(e.target.value as "upcoming" | "all");
+                  setSelectedDate("all");
+                }}
+                className="rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
+              >
+                <option value="upcoming">Terbooking Mendatang</option>
+                <option value="all">Semua Riwayat Tanggal</option>
+              </select>
+
+              <select
+                aria-label="Filter stilis"
+                value={artistFilter}
+                onChange={(e) => setArtistFilter(e.target.value)}
+                className="rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
+              >
+                <option value="all">Semua stilis</option>
+                {artists.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter status booking"
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as BookingStatus | "all")
+                }
+                className="rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
+              >
+                <option value="all">Semua status</option>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
                   </option>
                 ))}
-            </select>
-          </label>
-          <p className="ml-auto font-mono text-xs text-navy/55">
-            {filteredBookings.length} booking pada {dateLabel(activeDate)}
-          </p>
-        </div>
+              </select>
+            </div>
 
-        {filteredBookings.length === 0 ? (
-          <div className="mt-4 rounded-2xl border border-dashed border-line bg-surface p-8 text-center">
-            <p className="text-sm text-navy/60">
-              Belum ada booking pada tanggal/filter ini.
-            </p>
+            {/* Strictly Booked Dates Pills */}
+            {bookedDates.length > 0 && (
+              <div className="mt-4 flex items-center gap-2 overflow-x-auto border-t border-line/70 pt-4 pb-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate("all")}
+                  aria-pressed={effectiveSelectedDate === "all"}
+                  className={cn(
+                    "shrink-0 rounded-full border px-3.5 py-1.5 font-mono text-xs transition-colors",
+                    effectiveSelectedDate === "all"
+                      ? "border-navy bg-navy text-surface"
+                      : "border-line bg-porcelain text-navy/75 hover:border-navy/30",
+                  )}
+                >
+                  Semua tanggal terbooking ({baseScheduleBookings.length})
+                </button>
+                {bookedDates.map((iso) => {
+                  const active = effectiveSelectedDate === iso;
+                  return (
+                    <button
+                      key={iso}
+                      type="button"
+                      onClick={() => setSelectedDate(iso)}
+                      aria-pressed={active}
+                      className={cn(
+                        "shrink-0 rounded-full border px-3.5 py-1.5 font-mono text-xs transition-colors",
+                        active
+                          ? "border-cobalt bg-cobalt text-surface"
+                          : "border-line bg-porcelain text-navy/75 hover:border-cobalt/40 hover:text-cobalt",
+                      )}
+                    >
+                      {dateLabel(iso)} · {countByDate.get(iso) ?? 0}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        ) : (
-          <ul className="mt-4 space-y-3">
-            {filteredBookings.map((b) => {
-              const svc = services.find((s) => s.id === b.service_id);
-              const acts = NEXT_STATUS[b.status] ?? [];
+
+          {/* Grouped by Booked Dates -> Booked Times Only */}
+          {groupedSchedule.size === 0 ? (
+            <div className="rounded-3xl border border-dashed border-line bg-surface p-12 text-center">
+              <p className="text-sm font-medium text-navy/70">
+                Tidak ada tanggal atau jam terbooking yang sesuai dengan filter.
+              </p>
+              {dateScope === "upcoming" && (
+                <button
+                  type="button"
+                  onClick={() => setDateScope("all")}
+                  className="mt-3 text-xs font-semibold text-cobalt underline underline-offset-4"
+                >
+                  Tampilkan semua riwayat tanggal terbooking
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {Array.from(groupedSchedule.entries()).map(([dateIso, dayBookings]) => (
+                <section key={dateIso} className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <h2 className="font-display text-lg font-semibold text-navy">
+                      {dateLong(dateIso)}
+                    </h2>
+                    <span className="rounded-full bg-mist px-3 py-0.5 font-mono text-xs font-medium text-cobalt">
+                      {dayBookings.length} jam terbooking
+                    </span>
+                  </div>
+
+                  <ul className="space-y-3">
+                    {dayBookings.map((b) => {
+                      const svc = serviceMap.get(b.service_id);
+                      const art = artistMap.get(b.artist_id);
+                      const dur = svc?.duration_minutes ?? 60;
+                      const isImageRef =
+                        Boolean(b.custom_design_url) &&
+                        b.custom_design_url!.startsWith("http");
+
+                      return (
+                        <li
+                          key={b.id}
+                          className="rounded-2xl border border-line bg-surface p-4 shadow-2xs sm:p-5"
+                        >
+                          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+                            {/* Time & Core Info */}
+                            <div className="flex items-start gap-4">
+                              <div className="shrink-0 rounded-2xl border border-cobalt/20 bg-mist px-3.5 py-2.5 text-center">
+                                <p className="inline-flex items-center gap-1 font-mono text-sm font-semibold text-cobalt">
+                                  <Clock size={13} aria-hidden="true" />
+                                  {timeLabel(b.booking_time)}
+                                </p>
+                                <p className="mt-0.5 font-mono text-[11px] text-navy/60">
+                                  s.d. {endTimeLabel(b.booking_time, dur)}
+                                </p>
+                              </div>
+
+                              <div className="min-w-0 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="text-base font-semibold text-navy">
+                                    {b.customer_name}
+                                  </p>
+                                  <StatusBadge status={b.status} />
+                                  <span className="rounded-md bg-porcelain px-2 py-0.5 font-mono text-xs text-navy/65">
+                                    {b.booking_code}
+                                  </span>
+                                </div>
+
+                                <p className="flex flex-wrap items-center gap-2 text-xs text-navy/70">
+                                  <span
+                                    aria-hidden="true"
+                                    className="lacquer-dot inline-block size-2.5 rounded-full"
+                                    style={{ backgroundColor: svc?.swatch ?? "#8c2d52" }}
+                                  />
+                                  <span className="font-medium text-navy">
+                                    {svc?.name ?? b.service_id}
+                                  </span>
+                                  <span>· ±{dur} mnt</span>
+                                  <span>· Stilis: {art?.name ?? b.artist_id}</span>
+                                </p>
+
+                                <div className="flex flex-wrap items-center gap-3 text-xs text-navy/60">
+                                  <a
+                                    href={waLink(
+                                      b.customer_phone.replace(/^0/, "62"),
+                                      `Halo ${b.customer_name}, ini dari Beauty Studio terkait booking ${b.booking_code}.`,
+                                    )}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 font-mono text-cobalt hover:underline"
+                                  >
+                                    <MessageCircle size={12} aria-hidden="true" />
+                                    {b.customer_phone}
+                                  </a>
+                                  {b.customer_email && (
+                                    <span className="font-mono">{b.customer_email}</span>
+                                  )}
+                                </div>
+
+                                <p className="font-mono text-xs text-navy/75">
+                                  Total {rupiah(b.total_price)}{" "}
+                                  <span className="text-plum">
+                                    (DP 40%: {rupiah(b.dp_amount)})
+                                  </span>
+                                </p>
+
+                                {b.notes && (
+                                  <p className="mt-2 rounded-xl bg-porcelain px-3 py-2 text-xs text-navy/80">
+                                    Catatan: {b.notes}
+                                  </p>
+                                )}
+
+                                {isImageRef && (
+                                  <div className="mt-2 flex items-center gap-2.5">
+                                    <a
+                                      href={b.custom_design_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="block overflow-hidden rounded-xl border border-line"
+                                    >
+                                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                                      <img
+                                        src={b.custom_design_url}
+                                        alt={`Referensi desain ${b.customer_name}`}
+                                        className="size-14 object-cover"
+                                      />
+                                    </a>
+                                    <span className="text-[11px] text-navy/55">
+                                      Foto referensi desain pelanggan
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Actions */}
+                            <div className="flex shrink-0 flex-wrap items-center gap-2 md:flex-col md:items-end">
+                              {b.status === "pending" && (
+                                <button
+                                  type="button"
+                                  onClick={() => void setStatus(b.id, "confirmed")}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-cobalt px-4 py-2 text-xs font-semibold text-surface transition-colors hover:bg-cobalt-deep"
+                                >
+                                  <CheckCircle2 size={13} aria-hidden="true" />
+                                  Konfirmasi
+                                </button>
+                              )}
+                              {b.status === "confirmed" && (
+                                <button
+                                  type="button"
+                                  onClick={() => void setStatus(b.id, "completed")}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-navy px-4 py-2 text-xs font-semibold text-surface transition-colors hover:bg-cobalt"
+                                >
+                                  <CheckCircle2 size={13} aria-hidden="true" />
+                                  Tandai Selesai
+                                </button>
+                              )}
+                              {(b.status === "pending" || b.status === "confirmed") && (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmCancel(b)}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs font-medium text-navy/70 transition-colors hover:border-cobalt/40 hover:bg-mist hover:text-cobalt"
+                                >
+                                  Batalkan
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+
+          <ConfirmDialog
+            open={confirmCancel !== null}
+            title={`Batalkan booking ${confirmCancel?.booking_code}?`}
+            description="Slot jadwal akan dibuka kembali dan booking ditandai dibatalkan."
+            confirmLabel="Ya, batalkan"
+            onConfirm={() => {
+              if (confirmCancel) {
+                void setStatus(confirmCancel.id, "cancelled");
+              }
+              setConfirmCancel(null);
+            }}
+            onClose={() => setConfirmCancel(null)}
+          />
+        </div>
+      )}
+
+      {/* ==================== TAB 3: BLOKIR SLOT ==================== */}
+      {activeTab === "blocked" && (
+        <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
+          <section className="h-fit rounded-3xl border border-line bg-surface p-5 shadow-2xs sm:p-6">
+            <h2 className="font-display text-lg font-semibold text-navy">
+              Tambah Blokir Jadwal
+            </h2>
+            <p className="mt-1 text-xs text-navy/60">
+              Nonaktifkan jam tertentu agar tidak bisa dipesan pelanggan.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAddBlocked();
+              }}
+              className="mt-5 space-y-3.5"
+            >
+              <div>
+                <label htmlFor="blk-tgl" className="block text-xs font-medium text-navy/75">
+                  Tanggal
+                </label>
+                <select
+                  id="blk-tgl"
+                  value={blockDate || blockableDates[0]}
+                  onChange={(e) => setBlockDate(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2.5 text-sm text-navy"
+                >
+                  {blockableDates.map((iso) => (
+                    <option key={iso} value={iso}>
+                      {dateLong(iso)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="blk-jam" className="block text-xs font-medium text-navy/75">
+                  Jam
+                </label>
+                <select
+                  id="blk-jam"
+                  value={blockTime}
+                  onChange={(e) => setBlockTime(e.target.value)}
+                  required
+                  className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2.5 text-sm text-navy"
+                >
+                  <option value="" disabled>
+                    Pilih jam
+                  </option>
+                  {HOURS_SLOTS.map((t) => (
+                    <option key={t} value={t}>
+                      {timeLabel(t)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="blk-art" className="block text-xs font-medium text-navy/75">
+                  Berlaku untuk Stilis
+                </label>
+                <select
+                  id="blk-art"
+                  value={blockArtist}
+                  onChange={(e) => setBlockArtist(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2.5 text-sm text-navy"
+                >
+                  <option value="all">Semua stilis</option>
+                  {artists.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="blk-reason" className="block text-xs font-medium text-navy/75">
+                  Alasan (opsional)
+                </label>
+                <input
+                  id="blk-reason"
+                  value={blockReason}
+                  onChange={(e) => setBlockReason(e.target.value)}
+                  placeholder="Istirahat, maintenance alat, cuti..."
+                  className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2.5 text-sm text-navy"
+                />
+              </div>
+              <button
+                type="submit"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-cobalt px-5 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep"
+              >
+                <Ban size={15} aria-hidden="true" />
+                Blokir Slot
+              </button>
+            </form>
+          </section>
+
+          <section className="rounded-3xl border border-line bg-surface p-5 shadow-2xs sm:p-6">
+            <h2 className="font-display text-lg font-semibold text-navy">
+              Daftar Slot Diblokir ({blocked.length})
+            </h2>
+            {blocked.length === 0 ? (
+              <div className="mt-5 rounded-2xl border border-dashed border-line bg-porcelain p-10 text-center">
+                <p className="text-sm text-navy/60">
+                  Belum ada slot jadwal yang diblokir.
+                </p>
+              </div>
+            ) : (
+              <ul className="mt-4 space-y-2.5">
+                {blocked.map((b) => (
+                  <li
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-porcelain px-4 py-3"
+                  >
+                    <div>
+                      <p className="font-mono text-sm font-semibold text-navy">
+                        {dateLong(b.date)} · {timeLabel(b.time_slot)}
+                      </p>
+                      <p className="mt-0.5 text-xs text-navy/65">
+                        {b.artist_id === "all"
+                          ? "Semua stilis"
+                          : artistMap.get(b.artist_id)?.name ?? b.artist_id}
+                        {b.reason ? ` — ${b.reason}` : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleUnblock(b.id)}
+                      className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-navy transition-colors hover:border-cobalt/40 hover:text-cobalt"
+                    >
+                      <X size={13} aria-hidden="true" />
+                      Buka blokir
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* ==================== TAB 4: LAYANAN & HARGA ==================== */}
+      {activeTab === "services" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setServiceCatFilter("all")}
+                className={cn(
+                  "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
+                  serviceCatFilter === "all"
+                    ? "border-navy bg-navy text-surface"
+                    : "border-line bg-surface text-navy/75 hover:bg-mist",
+                )}
+              >
+                Semua ({services.length})
+              </button>
+              {SERVICE_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setServiceCatFilter(cat)}
+                  className={cn(
+                    "rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors",
+                    serviceCatFilter === cat
+                      ? "border-cobalt bg-cobalt text-surface"
+                      : "border-line bg-surface text-navy/75 hover:bg-mist",
+                  )}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAdding(true);
+                setEditingId(null);
+                setEditForm({
+                  name: "",
+                  category: SERVICE_CATEGORIES[0],
+                  price: 100000,
+                  duration_minutes: 60,
+                  description: "",
+                  swatch: "#8C2D52",
+                  image_url: "/images/cat-gel-polish.jpg",
+                });
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-cobalt px-4 py-2 text-xs font-semibold text-surface transition-colors hover:bg-cobalt-deep"
+            >
+              <Plus size={14} aria-hidden="true" />
+              Tambah Layanan
+            </button>
+          </div>
+
+          {adding && (
+            <div className="rounded-3xl border border-cobalt bg-surface p-5 shadow-2xs">
+              <ServiceForm
+                form={editForm}
+                onChange={setEditForm}
+                onCancel={() => setAdding(false)}
+                onSubmit={() => {
+                  const newService: Service = {
+                    id: `svc-${Date.now().toString(36)}`,
+                    name: editForm.name?.trim() || "Layanan baru",
+                    category:
+                      (editForm.category as ServiceCategory) ?? SERVICE_CATEGORIES[0],
+                    price: Number(editForm.price) || 0,
+                    duration_minutes: Number(editForm.duration_minutes) || 30,
+                    description: editForm.description ?? "",
+                    swatch: editForm.swatch || "#8C2D52",
+                    image_url: editForm.image_url || "/images/cat-gel-polish.jpg",
+                  };
+                  void saveServicesList([newService, ...services], "Layanan ditambahkan.");
+                  setAdding(false);
+                }}
+              />
+            </div>
+          )}
+
+          <ul className="grid gap-3 md:grid-cols-2">
+            {filteredServices.map((svc) => {
+              const editing = editingId === svc.id;
+              if (editing) {
+                return (
+                  <li
+                    key={svc.id}
+                    className="rounded-3xl border border-cobalt bg-surface p-5 md:col-span-2"
+                  >
+                    <ServiceForm
+                      form={editForm}
+                      onChange={setEditForm}
+                      onCancel={() => setEditingId(null)}
+                      onSubmit={() => {
+                        void saveServicesList(
+                          services.map((s) =>
+                            s.id === svc.id
+                              ? {
+                                  ...s,
+                                  name: editForm.name?.trim() || s.name,
+                                  category:
+                                    (editForm.category as ServiceCategory) ??
+                                    s.category,
+                                  price: Number(editForm.price) || s.price,
+                                  duration_minutes:
+                                    Number(editForm.duration_minutes) ||
+                                    s.duration_minutes,
+                                  description: editForm.description ?? s.description,
+                                  swatch: editForm.swatch || s.swatch,
+                                  image_url: editForm.image_url || s.image_url,
+                                }
+                              : s,
+                          ),
+                          "Layanan disimpan.",
+                        );
+                        setEditingId(null);
+                      }}
+                    />
+                  </li>
+                );
+              }
               return (
                 <li
-                  key={b.id}
-                  className="grid gap-3 rounded-2xl border border-line bg-surface p-4 sm:grid-cols-[auto_1fr_auto] sm:items-center"
+                  key={svc.id}
+                  className="flex items-center gap-3.5 rounded-2xl border border-line bg-surface p-4 shadow-2xs"
                 >
-                  <span className="rounded-lg bg-mist px-2.5 py-1 font-mono text-sm font-medium text-cobalt">
-                    {timeLabel(b.booking_time)}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-navy">
-                      {b.customer_name}
-                      <StatusBadge status={b.status} />
-                    </p>
-                    <p className="mt-0.5 text-xs text-navy/65">
-                      {svc?.name} ·{" "}
-                      {artists.find((a) => a.id === b.artist_id)?.name} ·{" "}
-                      <span className="font-mono">{b.booking_code}</span> ·{" "}
-                      <span className="font-mono">{b.customer_phone}</span>
-                    </p>
-                    {b.custom_design_url && b.custom_design_url.startsWith("http") && (
-                      <div className="mt-2 flex items-center gap-2">
-                        <a
-                          href={b.custom_design_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block overflow-hidden rounded-lg border border-line"
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={b.custom_design_url}
-                            alt={`Referensi ${b.customer_name}`}
-                            className="size-12 object-cover"
-                          />
-                        </a>
-                        <span className="text-[11px] text-navy/55">
-                          Foto referensi desain
-                        </span>
-                      </div>
-                    )}
-                    {b.notes && (
-                      <p className="mt-1.5 rounded-lg bg-porcelain px-2.5 py-1.5 text-xs text-navy/75">
-                        {b.notes}
-                      </p>
-                    )}
+                  <div className="relative size-14 shrink-0 overflow-hidden rounded-xl bg-mist">
+                    <Image
+                      src={svc.image_url ?? "/images/cat-gel-polish.jpg"}
+                      alt={svc.name}
+                      fill
+                      sizes="56px"
+                      className="object-cover"
+                    />
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {acts.map((nextStatus) => (
-                      <button
-                        key={nextStatus}
-                        type="button"
-                        onClick={() => void setStatus(b.id, nextStatus)}
-                        className={cn(
-                          "rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-150",
-                          nextStatus === "cancelled"
-                            ? "border border-line bg-surface text-navy/70 hover:bg-mist"
-                            : "bg-cobalt text-surface hover:bg-cobalt-deep",
-                        )}
-                      >
-                        {TRANSITION_ACTION[b.status]?.[nextStatus]}
-                      </button>
-                    ))}
-                    {acts.length === 0 && (
-                      <span className="font-mono text-[11px] text-navy/40">
-                        tidak ada aksi
-                      </span>
-                    )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="lacquer-dot size-3 shrink-0 rounded-full"
+                        style={{ backgroundColor: svc.swatch }}
+                      />
+                      <p className="truncate text-sm font-semibold text-navy">
+                        {svc.name}
+                      </p>
+                    </div>
+                    <p className="mt-0.5 font-mono text-xs text-navy/60">
+                      {svc.category} · ±{svc.duration_minutes} mnt
+                    </p>
+                    <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-cobalt">
+                      {rupiah(svc.price)}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Edit layanan ${svc.name}`}
+                      onClick={() => {
+                        setAdding(false);
+                        setEditingId(svc.id);
+                        setEditForm({ ...svc });
+                      }}
+                      className="rounded-full p-2 text-navy/60 hover:bg-mist hover:text-cobalt"
+                    >
+                      <Pencil size={15} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Hapus layanan ${svc.name}`}
+                      onClick={() => setConfirmDeleteService(svc)}
+                      className="rounded-full p-2 text-navy/60 hover:bg-mist hover:text-cobalt"
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                    </button>
                   </div>
                 </li>
               );
             })}
           </ul>
-        )}
-      </section>
 
-      {/* Manajemen slot */}
-      <section aria-labelledby="slot">
-        <h2 id="slot" className="font-display text-2xl font-semibold text-navy">
-          Blokir slot & jam
-        </h2>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void addBlocked();
-          }}
-          className="mt-4 grid gap-3 rounded-2xl border border-line bg-surface p-5 sm:flex sm:flex-wrap sm:items-end"
-        >
-          <div className="w-full sm:w-auto">
-            <label htmlFor="blk-tgl" className="block text-xs text-navy/60">
-              Tanggal
-            </label>
-            <select
-              id="blk-tgl"
-              value={blockDate || dates[0]}
-              onChange={(e) => setBlockDate(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy sm:w-auto"
-            >
-              {dates.map((iso) => (
-                <option key={iso} value={iso}>
-                  {dateLabel(iso)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="w-full sm:w-auto">
-            <label htmlFor="blk-jam" className="block text-xs text-navy/60">
-              Jam
-            </label>
-            <select
-              id="blk-jam"
-              value={blockTime}
-              onChange={(e) => setBlockTime(e.target.value)}
-              required
-              className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy sm:w-auto"
-            >
-              <option value="" disabled>
-                pilih jam
-              </option>
-              {[...new Set(slotsToday.map((s) => s.time_slot))].map((t) => (
-                <option key={t} value={t}>
-                  {timeLabel(t)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="w-full sm:w-auto">
-            <label htmlFor="blk-art" className="block text-xs text-navy/60">
-              Stilis
-            </label>
-            <select
-              id="blk-art"
-              value={blockArtist}
-              onChange={(e) => setBlockArtist(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy sm:w-auto"
-            >
-              <option value="all">Semua stilis</option>
-              {artists.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="submit"
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-navy px-4 py-2.5 text-sm font-medium text-surface transition-colors hover:bg-cobalt sm:w-auto sm:py-2"
-          >
-            <Ban size={14} aria-hidden="true" />
-            Blokir slot
-          </button>
-        </form>
-
-        {blocked.length === 0 ? (
-          <p className="mt-3 text-sm text-navy/50">Tidak ada slot yang diblokir.</p>
-        ) : (
-          <ul className="mt-3 flex flex-wrap gap-2">
-            {blocked.map((b) => (
-              <li
-                key={b.id}
-                className="flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 text-xs text-navy"
-              >
-                <span className="font-mono">
-                  {dateLabel(b.date)} · {timeLabel(b.time_slot)} ·{" "}
-                  {b.artist_id === "all"
-                    ? "semua stilis"
-                    : artists.find((a) => a.id === b.artist_id)?.name}
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Buka blokir ${b.time_slot} pada ${b.date}`}
-                  onClick={() => void handleUnblock(b.id)}
-                  className="rounded-full p-1 text-navy/50 hover:bg-mist hover:text-navy"
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* CRUD layanan */}
-      <section aria-labelledby="layanan-crud">
-        <div className="flex items-center justify-between">
-          <h2 id="layanan-crud" className="font-display text-2xl font-semibold text-navy">
-            Layanan & harga
-          </h2>
-          <button
-            type="button"
-            onClick={() => {
-              setAdding(true);
-              setEditForm({
-                name: "",
-                category: SERVICE_CATEGORIES[0],
-                price: 100000,
-                duration_minutes: 60,
-                description: "",
-                swatch: "#8C2D52",
-                image_url: "/images/cat-gel-polish.jpg",
-              });
+          <ConfirmDialog
+            open={confirmDeleteService !== null}
+            title={`Hapus "${confirmDeleteService?.name}"?`}
+            description="Layanan akan dihapus dari katalog pelanggan jika belum memiliki riwayat booking."
+            confirmLabel="Hapus"
+            onConfirm={() => {
+              if (confirmDeleteService) {
+                void saveServicesList(
+                  services.filter((s) => s.id !== confirmDeleteService.id),
+                  "Layanan dihapus.",
+                );
+              }
+              setConfirmDeleteService(null);
             }}
-            className="inline-flex items-center gap-1.5 rounded-full bg-cobalt px-4 py-2 text-sm font-medium text-surface transition-colors hover:bg-cobalt-deep"
-          >
-            <Plus size={14} aria-hidden="true" />
-            Tambah layanan
-          </button>
+            onClose={() => setConfirmDeleteService(null)}
+          />
         </div>
+      )}
 
-        {adding && (
-          <div className="mt-4 rounded-2xl border border-cobalt bg-surface p-5">
-            <ServiceForm
-              form={editForm}
-              onChange={setEditForm}
-              onCancel={() => setAdding(false)}
-              onSubmit={() => {
-                const newService: Service = {
-                  id: `svc-${Date.now().toString(36)}`,
-                  name: editForm.name?.trim() || "Layanan baru",
-                  category:
-                    (editForm.category as ServiceCategory) ?? SERVICE_CATEGORIES[0],
-                  price: Number(editForm.price) || 0,
-                  duration_minutes: Number(editForm.duration_minutes) || 30,
-                  description: editForm.description ?? "",
-                  swatch: editForm.swatch || "#8C2D52",
-                  image_url: editForm.image_url || "/images/cat-gel-polish.jpg",
-                };
-                void saveService([newService, ...services], "Layanan ditambahkan.");
-                setAdding(false);
-                setEditingId(null);
-              }}
-            />
+      {/* ==================== TAB 5: LAPORAN BISNIS (OWNER ONLY) ==================== */}
+      {activeTab === "analytics" && sessionUser.role === "owner" && (
+        <div className="space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xs">
+              <p className="text-xs font-medium text-navy/60">Omzet Selesai (Lunas)</p>
+              <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-navy">
+                {rupiah(completedRevenue)}
+              </p>
+              <p className="mt-1 text-xs text-navy/50">
+                {completedBookings.length} booking selesai
+              </p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xs">
+              <p className="text-xs font-medium text-navy/60">DP Masuk (Terkonfirmasi)</p>
+              <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-cobalt">
+                {rupiah(confirmedDpRevenue)}
+              </p>
+              <p className="mt-1 text-xs text-navy/50">
+                {confirmedBookings.length} booking berjalan
+              </p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xs">
+              <p className="text-xs font-medium text-navy/60">Sisa Pelunasan Studio</p>
+              <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-plum">
+                {rupiah(remainingStudioBalance)}
+              </p>
+              <p className="mt-1 text-xs text-navy/50">
+                Estimasi pelunasan di tempat
+              </p>
+            </div>
+            <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xs">
+              <p className="text-xs font-medium text-navy/60">Tingkat Penyelesaian</p>
+              <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-navy">
+                {bookings.length > 0
+                  ? Math.round(
+                      ((completedBookings.length + confirmedBookings.length) /
+                        Math.max(1, bookings.length - cancelledBookings.length)) *
+                        100,
+                    )
+                  : 0}
+                %
+              </p>
+              <p className="mt-1 text-xs text-navy/50">
+                {cancelledBookings.length} booking dibatalkan
+              </p>
+            </div>
           </div>
-        )}
 
-        <ul className="mt-4 space-y-2.5">
-          {services.map((svc) => {
-            const editing = editingId === svc.id;
-            if (editing) {
-              return (
-                <li
-                  key={svc.id}
-                  className="rounded-2xl border border-cobalt bg-surface p-5"
-                >
-                  <ServiceForm
-                    form={editForm}
-                    onChange={setEditForm}
-                    onCancel={() => setEditingId(null)}
-                    onSubmit={() => {
-                      void saveService(
-                        services.map((s) =>
-                          s.id === svc.id
-                            ? {
-                                ...s,
-                                name: editForm.name?.trim() || s.name,
-                                category:
-                                  (editForm.category as ServiceCategory) ??
-                                  s.category,
-                                price: Number(editForm.price) || s.price,
-                                duration_minutes:
-                                  Number(editForm.duration_minutes) ||
-                                  s.duration_minutes,
-                                description: editForm.description ?? s.description,
-                                swatch: editForm.swatch || s.swatch,
-                                image_url: editForm.image_url || s.image_url,
-                              }
-                            : s,
-                        ),
-                        "Layanan disimpan.",
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* Stylist Performance */}
+            <section className="rounded-3xl border border-line bg-surface p-5 shadow-2xs sm:p-6">
+              <h2 className="font-display text-lg font-semibold text-navy">
+                Performa per Stilis
+              </h2>
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-line text-xs text-navy/55">
+                      <th className="pb-2.5 font-medium">Stilis</th>
+                      <th className="pb-2.5 text-right font-medium">Booking</th>
+                      <th className="pb-2.5 text-right font-medium">Selesai</th>
+                      <th className="pb-2.5 text-right font-medium">Nilai Aktif</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line/60">
+                    {artists.map((a) => {
+                      const mine = bookings.filter(
+                        (b) => b.artist_id === a.id && b.status !== "cancelled",
                       );
-                      setEditingId(null);
-                    }}
-                  />
-                </li>
-              );
-            }
-            return (
-              <li
-                key={svc.id}
-                className="flex items-center gap-3.5 rounded-2xl border border-line bg-surface p-3"
-              >
-                <div className="relative size-12 shrink-0 overflow-hidden rounded-xl bg-mist">
-                  <Image
-                    src={svc.image_url ?? "/images/cat-gel-polish.jpg"}
-                    alt={svc.name}
-                    fill
-                    sizes="48px"
-                    className="object-cover"
-                  />
-                </div>
-                <span
-                  aria-hidden="true"
-                  className="lacquer-dot size-3 shrink-0 rounded-full"
-                  style={{ backgroundColor: svc.swatch }}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-navy">
-                    {svc.name}
-                  </p>
-                  <p className="font-mono text-[11px] text-navy/55">
-                    {svc.category} · ±{svc.duration_minutes} mnt ·{" "}
-                    <span className="tabular-nums">{rupiah(svc.price)}</span>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label={`Edit layanan ${svc.name}`}
-                  onClick={() => {
-                    setEditingId(svc.id);
-                    setEditForm({ ...svc });
-                  }}
-                  className="rounded-full p-2 text-navy/60 hover:bg-mist hover:text-cobalt"
-                >
-                  <Pencil size={14} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Hapus layanan ${svc.name}`}
-                  onClick={() => setConfirmDelete(svc)}
-                  className="rounded-full p-2 text-navy/60 hover:bg-plum-soft hover:text-plum"
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                      const done = mine.filter((b) => b.status === "completed");
+                      const value = mine.reduce((s, b) => s + b.total_price, 0);
+                      return (
+                        <tr key={a.id}>
+                          <td className="py-3 font-medium text-navy">{a.name}</td>
+                          <td className="py-3 text-right font-mono tabular-nums text-navy/75">
+                            {mine.length}
+                          </td>
+                          <td className="py-3 text-right font-mono tabular-nums text-plum">
+                            {done.length}
+                          </td>
+                          <td className="py-3 text-right font-mono font-semibold tabular-nums text-navy">
+                            {rupiah(value)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-        <ConfirmDialog
-          open={confirmDelete !== null}
-          title={`Hapus "${confirmDelete?.name}"?`}
-          description="Layanan hilang dari katalog pelanggan. Tindakan ini tidak bisa dibatalkan."
-          confirmLabel="Hapus"
-          onConfirm={() => {
-            if (confirmDelete) {
-              void saveService(
-                services.filter((s) => s.id !== confirmDelete.id),
-                "Layanan dihapus.",
-              );
-            }
-            setConfirmDelete(null);
-          }}
-          onClose={() => setConfirmDelete(null)}
-        />
-      </section>
-    </div>
+            {/* Category Breakdown */}
+            <section className="rounded-3xl border border-line bg-surface p-5 shadow-2xs sm:p-6">
+              <h2 className="font-display text-lg font-semibold text-navy">
+                Performa Kategori Layanan
+              </h2>
+              <ul className="mt-4 space-y-3.5">
+                {SERVICE_CATEGORIES.map((cat) => {
+                  const matching = bookings.filter(
+                    (b) =>
+                      b.status !== "cancelled" &&
+                      serviceMap.get(b.service_id)?.category === cat,
+                  );
+                  const value = matching.reduce((s, b) => s + b.total_price, 0);
+                  const totalActiveCount = Math.max(
+                    1,
+                    bookings.filter((b) => b.status !== "cancelled").length,
+                  );
+                  const pct = Math.round((matching.length / totalActiveCount) * 100);
+                  return (
+                    <li key={cat} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-navy">{cat}</span>
+                        <span className="font-mono tabular-nums text-navy/70">
+                          {matching.length} booking · {rupiah(value)}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-porcelain">
+                        <div
+                          className="h-full rounded-full bg-plum"
+                          style={{ width: `${Math.max(matching.length > 0 ? 8 : 0, pct)}%` }}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </div>
+        </div>
+      )}
+    </DashboardShell>
   );
 }
 

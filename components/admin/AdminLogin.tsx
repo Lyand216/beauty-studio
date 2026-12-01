@@ -135,10 +135,6 @@ export function AdminLoginForm() {
           Bukan pengelola?{" "}
           <Link href="/artist/login" className="font-medium text-cobalt underline underline-offset-4">
             Masuk sebagai Stilis
-          </Link>{" "}
-          ·{" "}
-          <Link href="/" className="font-medium text-cobalt underline underline-offset-4">
-            Beranda
           </Link>
         </p>
       </div>
