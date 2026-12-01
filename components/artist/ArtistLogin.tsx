@@ -5,10 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Loader2, LogIn } from "lucide-react";
-import { ARTIST_LOGINS } from "@/lib/data";
-import { getSupabaseClient } from "@/lib/supabase";
-
-export const ARTIST_SESSION_KEY = "beauty.artist";
+import { refreshStore } from "@/lib/store";
 
 export function ArtistLoginForm() {
   const router = useRouter();
@@ -26,38 +23,22 @@ export function ArtistLoginForm() {
 
     setLoading(true);
     try {
-      const normalizedEmail = email.trim().toLowerCase();
+      const res = await fetch("/api/auth/artist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
 
-      // 1. Coba Supabase Auth terlebih dahulu bila akun auth sudah dibuat
-      const supabase = getSupabaseClient();
-      if (supabase) {
-        const { data } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password,
-        });
-        if (data.user) {
-          const byEmail = ARTIST_LOGINS.find(
-            (l) => l.email.toLowerCase() === normalizedEmail,
-          );
-          if (byEmail) {
-            window.sessionStorage.setItem(ARTIST_SESSION_KEY, byEmail.id);
-            router.push("/artist");
-            return;
-          }
-        }
-      }
-
-      // 2. Fallback kredensial demo studio
-      const match = ARTIST_LOGINS.find(
-        (l) =>
-          l.email.toLowerCase() === normalizedEmail && l.password === password,
-      );
-      if (!match) {
-        setErrors({ password: "Email atau password salah." });
+      if (!res.ok || !data.ok) {
+        setErrors({ password: data.error || "Email atau password salah." });
         return;
       }
-      window.sessionStorage.setItem(ARTIST_SESSION_KEY, match.id);
+
+      await refreshStore();
       router.push("/artist");
+    } catch {
+      setErrors({ password: "Tidak dapat terhubung ke server autentikasi." });
     } finally {
       setLoading(false);
     }
@@ -84,8 +65,7 @@ export function ArtistLoginForm() {
           Masuk stilis
         </h1>
         <p className="mt-1 text-pretty text-sm text-navy/65">
-          Lihat jadwal pesanan & tandai pesanan selesai langsung dari ruang
-          stilis.
+          Gunakan email dan password akun stilis yang terdaftar di studio.
         </p>
 
         <form
@@ -103,6 +83,7 @@ export function ArtistLoginForm() {
               id="art-email"
               type="email"
               autoComplete="email"
+              placeholder="nama@beautystudio.id"
               className="mt-1.5 w-full rounded-xl border border-line bg-porcelain px-3.5 py-2.5 text-sm text-navy focus:border-cobalt focus:bg-surface"
               value={email}
               onChange={(ev) => setEmail(ev.target.value)}
@@ -149,23 +130,14 @@ export function ArtistLoginForm() {
           </button>
         </form>
 
-        <div className="mt-5 rounded-xl bg-mist/70 p-3.5">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-navy/55">
-            Akun Demo
-          </p>
-          <ul className="mt-1.5 space-y-0.5 font-mono text-[11px] text-navy/75">
-            {ARTIST_LOGINS.map((l) => (
-              <li key={l.id} className="tabular-nums">
-                {l.email} / {l.password}
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <p className="mt-4 text-center text-xs text-navy/55">
-          Salah halaman?{" "}
+        <p className="mt-5 text-center text-xs text-navy/55">
+          Pengelola studio?{" "}
+          <Link href="/admin/login" className="font-medium text-cobalt underline underline-offset-4">
+            Masuk sebagai Admin
+          </Link>{" "}
+          ·{" "}
           <Link href="/" className="font-medium text-cobalt underline underline-offset-4">
-            Kembali ke beranda
+            Beranda
           </Link>
         </p>
       </div>

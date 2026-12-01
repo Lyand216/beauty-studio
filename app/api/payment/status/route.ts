@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { getServerSupabase } from "@/lib/supabase-server";
+import type { Booking } from "@/lib/types";
 
 function mapMidtransStatus(
   transactionStatus?: string,
@@ -52,6 +53,8 @@ export async function GET(req: Request) {
       transaction_status?: string;
       fraud_status?: string;
       payment_type?: string;
+      transaction_id?: string;
+      gross_amount?: string;
       status_code?: string;
     };
 
@@ -67,20 +70,66 @@ export async function GET(req: Request) {
       data.fraud_status,
     );
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (supabaseUrl && supabaseKey && bookingStatus !== "pending") {
-      const supabase = createClient(supabaseUrl, supabaseKey);
-      if (bookingId) {
-        await supabase
-          .from("bookings")
-          .update({ status: bookingStatus })
-          .eq("id", bookingId);
-      } else {
-        await supabase
-          .from("bookings")
-          .update({ status: bookingStatus })
-          .eq("booking_code", orderId);
+    const supabase = getServerSupabase();
+    if (supabase) {
+      const bookingQuery = bookingId
+        ? supabase
+            .from("bookings")
+            .select("id, status, dp_amount")
+            .eq("id", bookingId)
+            .maybeSingle()
+        : supabase
+            .from("bookings")
+            .select("id, status, dp_amount")
+            .eq("booking_code", orderId)
+            .maybeSingle();
+
+      const { data: bookingRow } = await bookingQuery;
+      const booking = bookingRow as Pick<
+        Booking,
+        "id" | "status" | "dp_amount"
+      > | null;
+
+      if (booking) {
+        try {
+          const { error: payErr } = await supabase.from("payments").upsert(
+            {
+              id: `pay-${booking.id}`,
+              booking_id: booking.id,
+              provider: "midtrans",
+              provider_order_id: orderId,
+              transaction_id: data.transaction_id ?? null,
+              amount: Math.round(
+                Number(data.gross_amount) || booking.dp_amount,
+              ),
+              payment_type: data.payment_type ?? null,
+              transaction_status: data.transaction_status ?? "pending",
+              fraud_status: data.fraud_status ?? null,
+              raw_payload: data,
+              paid_at:
+                bookingStatus === "confirmed" ? new Date().toISOString() : null,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "provider_order_id" },
+          );
+          if (payErr) {
+            console.warn("[payments] status upsert skipped:", payErr.message);
+          }
+        } catch (payEx) {
+          console.warn("[payments] status upsert exception:", payEx);
+        }
+
+        const shouldUpdate =
+          bookingStatus !== "pending" &&
+          booking.status !== "completed" &&
+          booking.status !== bookingStatus;
+
+        if (shouldUpdate) {
+          await supabase
+            .from("bookings")
+            .update({ status: bookingStatus })
+            .eq("id", booking.id);
+        }
       }
     }
 

@@ -2,48 +2,87 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { CheckCircle2, LogOut } from "lucide-react";
-import { ARTISTS, SERVICES } from "@/lib/data";
+import { SERVICES } from "@/lib/data";
 import { dateLabel, dateLong, rupiah, timeLabel, toISODate } from "@/lib/format";
 import { upcomingDates } from "@/lib/slots";
 import {
+  refreshStore,
   updateBookingStatus,
+  useArtists,
   useBookings,
   useServiceOverride,
 } from "@/lib/store";
-import { getSupabaseClient } from "@/lib/supabase";
 import { useMounted } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { StatusBadge } from "@/components/StatusBadge";
-import { ARTIST_SESSION_KEY } from "./ArtistLogin";
+
+interface ArtistIdentity {
+  email: string;
+  name: string;
+  artistId: string;
+}
 
 export function ArtistDashboard() {
-  const [loggedOut, setLoggedOut] = useState(false);
+  const router = useRouter();
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [sessionUser, setSessionUser] = useState<ArtistIdentity | null>(null);
   const [dateChoice, setDateChoice] = useState("");
   const [flash, setFlash] = useState("");
 
   const mounted = useMounted();
   const bookings = useBookings();
   const services = useServiceOverride() ?? SERVICES;
+  const artists = useArtists();
 
   function showFlash(msg: string) {
     setFlash(msg);
     window.setTimeout(() => setFlash(""), 2500);
   }
 
-  if (!mounted) {
+  useEffect(() => {
+    let cancelled = false;
+    async function checkSession() {
+      try {
+        const res = await fetch("/api/auth/artist", { cache: "no-store" });
+        const data = (await res.json()) as {
+          authenticated?: boolean;
+          artistId?: string | null;
+          user?: ArtistIdentity | null;
+        };
+        if (!cancelled) {
+          if (data.authenticated && data.user) {
+            setSessionUser(data.user);
+            void refreshStore();
+          } else {
+            setSessionUser(null);
+          }
+        }
+      } catch {
+        if (!cancelled) setSessionUser(null);
+      } finally {
+        if (!cancelled) setCheckingAuth(false);
+      }
+    }
+    void checkSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!mounted || checkingAuth) {
     return (
       <div className="mt-6 h-40 animate-pulse rounded-2xl bg-mist" aria-hidden="true" />
     );
   }
 
-  const sessionArtist = loggedOut
-    ? null
-    : window.sessionStorage.getItem(ARTIST_SESSION_KEY);
-  const artist = ARTISTS.find((a) => a.id === sessionArtist && a.is_active);
+  const artist = sessionUser
+    ? artists.find((a) => a.id === sessionUser.artistId && a.is_active)
+    : undefined;
 
-  if (!artist) {
+  if (!artist || !sessionUser) {
     return (
       <div className="mt-8 max-w-md rounded-2xl border border-dashed border-line bg-surface p-8 text-center">
         <p className="text-sm text-navy/65">
@@ -72,6 +111,24 @@ export function ArtistDashboard() {
   const myDay = bookings
     .filter((b) => b.artist_id === artist.id && b.booking_date === activeDate)
     .sort((a, b) => a.booking_time.localeCompare(b.booking_time));
+
+  async function handleComplete(bookingId: string, bookingCode: string) {
+    try {
+      await updateBookingStatus(bookingId, "completed");
+      showFlash(`Pesanan ${bookingCode} ditandai selesai.`);
+    } catch (err) {
+      showFlash(
+        err instanceof Error ? err.message : "Gagal memperbarui status pesanan.",
+      );
+    }
+  }
+
+  async function handleLogout() {
+    await fetch("/api/auth/artist", { method: "DELETE" });
+    setSessionUser(null);
+    await refreshStore();
+    router.push("/artist/login");
+  }
 
   return (
     <div className="mt-6 space-y-8">
@@ -104,17 +161,15 @@ export function ArtistDashboard() {
               <h2 id="art-profil" className="font-display text-2xl font-semibold text-navy">
                 {artist.name}
               </h2>
+              <p className="mt-0.5 font-mono text-[11px] text-cobalt">
+                {sessionUser.email}
+              </p>
               <p className="mt-0.5 text-xs text-navy/65">{artist.bio}</p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => {
-              window.sessionStorage.removeItem(ARTIST_SESSION_KEY);
-              const supabase = getSupabaseClient();
-              if (supabase) void supabase.auth.signOut();
-              setLoggedOut(true);
-            }}
+            onClick={() => void handleLogout()}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line bg-porcelain px-3.5 py-2 text-xs font-medium text-navy transition-colors hover:bg-mist"
           >
             <LogOut size={14} aria-hidden="true" />
@@ -245,12 +300,7 @@ export function ArtistDashboard() {
                     {b.status === "confirmed" && (
                       <button
                         type="button"
-                        onClick={() => {
-                          updateBookingStatus(b.id, "completed");
-                          showFlash(
-                            `Pesanan ${b.booking_code} ditandai selesai.`,
-                          );
-                        }}
+                        onClick={() => void handleComplete(b.id, b.booking_code)}
                         className="inline-flex items-center gap-1.5 rounded-full bg-cobalt px-3.5 py-1.5 text-xs font-medium text-surface transition-colors hover:bg-cobalt-deep"
                       >
                         <CheckCircle2 size={13} aria-hidden="true" />

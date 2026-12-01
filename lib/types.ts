@@ -20,7 +20,7 @@ export interface Service {
   price: number;
   duration_minutes: number;
   description: string;
-  /** Warna tile katalog (polish swatch) — mengganti foto pada mock */
+  /** Warna tile katalog (polish swatch) */
   swatch: string;
   image_url?: string;
 }
@@ -84,4 +84,31 @@ export interface BookingDraft {
   phone?: string;
   email?: string;
   notes?: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  booking_id: string;
+  provider: string;
+  provider_order_id: string;
+  transaction_id?: string | null;
+  amount: number;
+  payment_type?: string | null;
+  transaction_status: string;
+  fraud_status?: string | null;
+  snap_token?: string | null;
+  redirect_url?: string | null;
+  paid_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type StaffRole = "owner" | "admin" | "artist";
+
+export interface StaffUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: StaffRole;
+  artist_id?: string | null;
 }

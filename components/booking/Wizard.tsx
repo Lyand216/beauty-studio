@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { SILK_EASE } from "@/components/MotionPrimitives";
-import { ARTISTS, SERVICES } from "@/lib/data";
+import { SERVICES } from "@/lib/data";
 import {
   DP_RATE,
   STUDIO,
@@ -37,8 +37,9 @@ import {
 import {
   clearDraft,
   persistBooking,
-  updateBookingStatus,
+  refreshStore,
   updateDraft,
+  useArtists,
   useBlockedSlots,
   useBookings,
   useDraft,
@@ -48,7 +49,6 @@ import { useMounted } from "@/lib/hooks";
 import { uploadDesignReference } from "@/lib/storage";
 import type { Booking, BookingDraft } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { QRPlaceholder } from "./QRPlaceholder";
 
 const STEPS = ["Layanan", "Stilis", "Jadwal", "Data Diri", "Konfirmasi"] as const;
 
@@ -105,6 +105,7 @@ export function BookingWizard() {
   const blocked = useBlockedSlots();
   const storedDraft = useDraft();
   const servicesList = useServiceOverride() ?? SERVICES;
+  const artists = useArtists();
   const mounted = useMounted();
 
   const prefillId = params.get("layanan");
@@ -121,12 +122,20 @@ export function BookingWizard() {
   }
 
   const service = servicesList.find((s) => s.id === serviceId);
-  const artist = ARTISTS.find((a) => a.id === draft.artistId);
+  const artist = artists.find((a) => a.id === draft.artistId);
+  const requestedDuration = service?.duration_minutes ?? 60;
 
   const dates = mounted ? upcomingDates(14) : [];
   const availability =
     draft.date && mounted
-      ? availabilityFor(draft.date, bookings, blocked, servicesList)
+      ? availabilityFor(
+          draft.date,
+          bookings,
+          blocked,
+          servicesList,
+          requestedDuration,
+          artists,
+        )
       : {};
   const slotOptions =
     draft.date && mounted
@@ -139,6 +148,8 @@ export function BookingWizard() {
                   bookings,
                   blocked,
                   servicesList,
+                  requestedDuration,
+                  artists,
                 ).includes(draft.artistId!)
               : info.free > 0;
           return { time, free: freeForArtist, freeCount: info.free };
@@ -189,6 +200,8 @@ export function BookingWizard() {
       bookings,
       blocked,
       servicesList,
+      service.duration_minutes,
+      artists,
     );
     const resolvedArtistId =
       draft.artistId === "any" ? freeAt[0] : draft.artistId;
@@ -200,6 +213,7 @@ export function BookingWizard() {
     }
 
     setSubmitting(true);
+    setErrors({});
     try {
       let uploadedDesignUrl: string | undefined = refName || undefined;
       if (refFile) {
@@ -207,7 +221,7 @@ export function BookingWizard() {
       }
 
       const total = service.price;
-      const booking = persistBooking({
+      const booking = await persistBooking({
         customer_name: draft.name ?? "",
         customer_phone: (draft.phone ?? "").replace(/\D/g, ""),
         customer_email: draft.email ?? "",
@@ -226,6 +240,13 @@ export function BookingWizard() {
       setRefFile(null);
       setRefImage(null);
       window.scrollTo({ top: 0, behavior: "auto" });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Gagal menyimpan booking. Silakan coba lagi.";
+      setErrors({ slot: message });
+      void refreshStore();
     } finally {
       setSubmitting(false);
     }
@@ -243,7 +264,7 @@ export function BookingWizard() {
         error?: string;
       };
       if (data.booking_status && data.booking_status !== booking.status) {
-        updateBookingStatus(booking.id, data.booking_status);
+        await refreshStore();
         setSubmitted({ ...booking, status: data.booking_status });
       }
     } catch {
@@ -261,12 +282,8 @@ export function BookingWizard() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          bookingId: booking.id,
           orderId: booking.booking_code,
-          grossAmount: booking.dp_amount,
-          serviceName: service?.name ?? "Nail Art Booking",
-          customerName: booking.customer_name,
-          customerEmail: booking.customer_email,
-          customerPhone: booking.customer_phone,
         }),
       });
       const data = (await res.json()) as {
@@ -314,7 +331,7 @@ export function BookingWizard() {
   /* ---------- Tiket konfirmasi setelah submit ---------- */
   if (submitted) {
     const artistName =
-      ARTISTS.find((a) => a.id === submitted.artist_id)?.name ?? "—";
+      artists.find((a) => a.id === submitted.artist_id)?.name ?? "—";
     const waMessage = [
       `Halo ${STUDIO.name}! Saya booking online, tunggu konfirmasi, ya.`,
       "",
@@ -386,62 +403,53 @@ export function BookingWizard() {
               </div>
             </dl>
             <div className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-porcelain p-5 text-center">
-              {midtransClientKey ? (
-                submitted.status === "confirmed" ? (
-                  <>
-                    <span className="flex size-12 items-center justify-center rounded-full bg-cobalt/15 text-cobalt">
-                      <CheckCircle2 size={24} aria-hidden="true" />
-                    </span>
-                    <div>
-                      <p className="font-display text-sm font-semibold text-navy">
-                        DP Lunas & Terverifikasi
-                      </p>
-                      <p className="mt-0.5 font-mono text-xs text-navy/60">
-                        {rupiah(submitted.dp_amount)} via Midtrans
-                      </p>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <p className="font-mono text-[10px] uppercase tracking-wider text-cobalt">
-                      Pembayaran Instan · Midtrans
+              {submitted.status === "confirmed" ? (
+                <>
+                  <span className="flex size-12 items-center justify-center rounded-full bg-cobalt/15 text-cobalt">
+                    <CheckCircle2 size={24} aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="font-display text-sm font-semibold text-navy">
+                      DP Lunas & Terverifikasi
                     </p>
-                    <p className="font-mono text-2xl font-semibold tabular-nums text-navy">
-                      {rupiah(submitted.dp_amount)}
+                    <p className="mt-0.5 font-mono text-xs text-navy/60">
+                      {rupiah(submitted.dp_amount)} via Midtrans
                     </p>
-                    <p className="text-xs text-navy/60">
-                      QRIS · GoPay · ShopeePay · Virtual Account
-                    </p>
-                    <button
-                      type="button"
-                      disabled={payLoading}
-                      onClick={() => void payWithMidtrans(submitted)}
-                      className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-full bg-cobalt px-5 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep disabled:opacity-60"
-                    >
-                      {payLoading ? (
-                        <Loader2 size={15} className="animate-spin" aria-hidden="true" />
-                      ) : (
-                        <CreditCard size={15} aria-hidden="true" />
-                      )}
-                      {payLoading ? "Membuka Midtrans..." : "Bayar DP Sekarang"}
-                    </button>
-                  </>
-                )
+                  </div>
+                </>
               ) : (
                 <>
-                  <QRPlaceholder code={submitted.booking_code} />
-                  <p className="text-center font-mono text-[11px] text-navy/55">
-                    QRIS demo · scan dengan aplikasi apa pun
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-cobalt">
+                    Pembayaran Instan · Midtrans
                   </p>
+                  <p className="font-mono text-2xl font-semibold tabular-nums text-navy">
+                    {rupiah(submitted.dp_amount)}
+                  </p>
+                  <p className="text-xs text-navy/60">
+                    QRIS · GoPay · ShopeePay · Virtual Account
+                  </p>
+                  <button
+                    type="button"
+                    disabled={payLoading}
+                    onClick={() => void payWithMidtrans(submitted)}
+                    className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-full bg-cobalt px-5 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep disabled:opacity-60"
+                  >
+                    {payLoading ? (
+                      <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CreditCard size={15} aria-hidden="true" />
+                    )}
+                    {payLoading ? "Membuka Midtrans..." : "Bayar DP Sekarang"}
+                  </button>
                 </>
               )}
             </div>
           </div>
           <div className="px-6 py-5">
             <p className="text-pretty text-xs leading-relaxed text-navy/65">
-              Klik <strong>Bayar DP via Midtrans</strong> untuk membayar
-              otomatis dengan QRIS / GoPay / Virtual Account, atau konfirmasi
-              manual via WhatsApp.
+              Klik <strong>Bayar DP Sekarang</strong> untuk membayar otomatis
+              dengan QRIS / GoPay / Virtual Account melalui Midtrans Snap, atau
+              hubungi studio via WhatsApp bila butuh bantuan.
             </p>
 
             {payError && (
@@ -454,22 +462,6 @@ export function BookingWizard() {
             )}
 
             <div className="mt-4 flex flex-wrap gap-3">
-              {!midtransClientKey && submitted.status !== "confirmed" && (
-                <button
-                  type="button"
-                  disabled={payLoading}
-                  onClick={() => void payWithMidtrans(submitted)}
-                  className="inline-flex items-center gap-2 rounded-full bg-cobalt px-5 py-3 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep disabled:opacity-60"
-                >
-                  {payLoading ? (
-                    <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <CreditCard size={16} aria-hidden="true" />
-                  )}
-                  {payLoading ? "Menyiapkan Midtrans..." : "Bayar DP via Midtrans"}
-                </button>
-              )}
-
               {snapRedirectUrl && submitted.status !== "confirmed" && (
                 <button
                   type="button"
@@ -664,7 +656,7 @@ export function BookingWizard() {
                   </span>
                 </button>
               </li>
-              {ARTISTS.filter((a) => a.is_active).map((a) => (
+              {artists.filter((a) => a.is_active).map((a) => (
                 <li key={a.id}>
                   <button
                     type="button"

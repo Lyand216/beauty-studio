@@ -1,38 +1,48 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { SERVICES, seedBookings } from "./data";
-import { getSupabaseClient, isSupabaseConfigured } from "./supabase";
-import type { BlockedSlot, Booking, BookingDraft, Service } from "./types";
+import { ARTISTS, SERVICES } from "./data";
+import { isSupabaseConfigured } from "./supabase";
+import type {
+  BlockedSlot,
+  Booking,
+  BookingDraft,
+  NailArtist,
+  Service,
+} from "./types";
 
-/**
- * Reactive Store — Supabase-first dengan fallback localStorage otomatis.
- * - Jika NEXT_PUBLIC_SUPABASE_URL & NEXT_PUBLIC_SUPABASE_ANON_KEY diisi,
- *   data dihidrasi dari PostgreSQL Supabase dan setiap mutasi disinkronkan.
- * - Jika belum diisi, aplikasi berjalan mulus di Local Demo Mode (localStorage).
- */
+const DRAFT_KEY = "beauty.draft.v1";
 
-const BOOKINGS_KEY = "beauty.bookings";
-const BLOCKED_KEY = "beauty.blocked";
-const DRAFT_KEY = "beauty.draft";
-const SERVICES_KEY = "beauty.services";
-
-export type StorageMode = "supabase" | "local";
+export type StorageMode = "supabase" | "unconfigured";
 export type SyncState = "idle" | "syncing" | "synced" | "error";
 
-const SUBSCRIBERS = new Set<() => void>();
-function subscribe(listener: () => void) {
-  SUBSCRIBERS.add(listener);
+/* ---------------- Pub/Sub for useSyncExternalStore ---------------- */
+
+const listeners = new Set<() => void>();
+
+function subscribe(cb: () => void) {
+  listeners.add(cb);
+  if (typeof window !== "undefined") {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DRAFT_KEY) cb();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      listeners.delete(cb);
+      window.removeEventListener("storage", onStorage);
+    };
+  }
   return () => {
-    SUBSCRIBERS.delete(listener);
+    listeners.delete(cb);
   };
 }
+
 function emit() {
-  SUBSCRIBERS.forEach((l) => l());
+  listeners.forEach((l) => l());
 }
 
 function parseOrNull<T>(raw: string | null): T | null {
-  if (raw === null) return null;
+  if (!raw) return null;
   try {
     return JSON.parse(raw) as T;
   } catch {
@@ -40,17 +50,19 @@ function parseOrNull<T>(raw: string | null): T | null {
   }
 }
 
-function areSame<T>(
-  prev: { raw: string | null; value: T } | null,
-  raw: string | null,
-): prev is { raw: string | null; value: T } {
-  return prev !== null && prev.raw === raw;
-}
+/* ---------------- In-Memory Store (Database-First) ---------------- */
 
-/* ---------------- Supabase Sync State ---------------- */
+const EMPTY_BOOKINGS: Booking[] = [];
+const EMPTY_BLOCKED: BlockedSlot[] = [];
+
+let memBookings: Booking[] = EMPTY_BOOKINGS;
+let memBlocked: BlockedSlot[] = EMPTY_BLOCKED;
+let memServices: Service[] | null = null;
+let memArtists: NailArtist[] = ARTISTS;
 
 let syncState: SyncState = "idle";
 let hasHydratedSupabase = false;
+let activeRefresh: Promise<void> | null = null;
 
 function setSyncState(next: SyncState) {
   syncState = next;
@@ -58,7 +70,7 @@ function setSyncState(next: SyncState) {
 }
 
 export function useStorageMode(): StorageMode {
-  return isSupabaseConfigured() ? "supabase" : "local";
+  return isSupabaseConfigured() ? "supabase" : "unconfigured";
 }
 
 export function useSyncStatus(): SyncState {
@@ -69,37 +81,69 @@ export function useSyncStatus(): SyncState {
   );
 }
 
-/** Tarik data terbaru dari Supabase sekali saat client mount */
-export async function hydrateFromSupabase(): Promise<void> {
-  if (typeof window === "undefined") return;
-  const supabase = getSupabaseClient();
-  if (!supabase || hasHydratedSupabase) return;
-
-  hasHydratedSupabase = true;
-  setSyncState("syncing");
-
-  try {
-    const [bookingsRes, blockedRes, servicesRes] = await Promise.all([
-      supabase.from("bookings").select("*").order("created_at", { ascending: false }),
-      supabase.from("blocked_slots").select("*").order("date", { ascending: true }),
-      supabase.from("services").select("*").order("sort_order", { ascending: true }),
-    ]);
-
-    if (!bookingsRes.error && bookingsRes.data) {
-      window.localStorage.setItem(BOOKINGS_KEY, JSON.stringify(bookingsRes.data));
-    }
-    if (!blockedRes.error && blockedRes.data) {
-      window.localStorage.setItem(BLOCKED_KEY, JSON.stringify(blockedRes.data));
-    }
-    if (!servicesRes.error && servicesRes.data && servicesRes.data.length > 0) {
-      window.localStorage.setItem(SERVICES_KEY, JSON.stringify(servicesRes.data));
-    }
-
-    setSyncState("synced");
-  } catch (err) {
-    console.error("[supabase] hydrate failed, falling back to local cache:", err);
-    setSyncState("error");
+function assertConfigured(): void {
+  if (!isSupabaseConfigured()) {
+    throw new Error(
+      "Database Supabase belum dikonfigurasi. Periksa environment variables.",
+    );
   }
+}
+
+/** Tarik data terbaru dari server API / PostgreSQL */
+export async function refreshStore(): Promise<void> {
+  if (typeof window === "undefined" || !isSupabaseConfigured()) return;
+  if (activeRefresh) return activeRefresh;
+
+  activeRefresh = (async () => {
+    hasHydratedSupabase = true;
+    setSyncState("syncing");
+    try {
+      const [catalogRes, bookingsRes] = await Promise.all([
+        fetch("/api/catalog", { cache: "no-store" }),
+        fetch("/api/bookings", { cache: "no-store" }),
+      ]);
+
+      if (!catalogRes.ok || !bookingsRes.ok) {
+        throw new Error("Gagal sinkronisasi data dari server.");
+      }
+
+      const catalog = (await catalogRes.json()) as {
+        services?: Service[];
+        artists?: NailArtist[];
+        blockedSlots?: BlockedSlot[];
+      };
+      const bookingsJson = (await bookingsRes.json()) as {
+        bookings?: Booking[];
+      };
+
+      if (Array.isArray(catalog.services) && catalog.services.length > 0) {
+        memServices = catalog.services;
+      }
+      if (Array.isArray(catalog.artists) && catalog.artists.length > 0) {
+        memArtists = catalog.artists;
+      }
+      if (Array.isArray(catalog.blockedSlots)) {
+        memBlocked = catalog.blockedSlots;
+      }
+      if (Array.isArray(bookingsJson.bookings)) {
+        memBookings = bookingsJson.bookings;
+      }
+
+      setSyncState("synced");
+    } catch (err) {
+      console.error("[supabase] refreshStore failed:", err);
+      setSyncState("error");
+    } finally {
+      activeRefresh = null;
+    }
+  })();
+
+  return activeRefresh;
+}
+
+export async function hydrateFromSupabase(): Promise<void> {
+  if (hasHydratedSupabase) return;
+  return refreshStore();
 }
 
 function useSupabaseHydration() {
@@ -110,234 +154,159 @@ function useSupabaseHydration() {
   }, []);
 }
 
-/* ---------------- Bookings ---------------- */
+/* ---------------- Artists ---------------- */
 
-const EMPTY_BOOKINGS: Booking[] = [];
-let bookingsCache: { raw: string | null; value: Booking[] } | null = null;
-
-function bookingsSnapshot(): Booking[] {
-  if (typeof window === "undefined") return EMPTY_BOOKINGS;
-  const raw = window.localStorage.getItem(BOOKINGS_KEY);
-  if (raw === null) {
-    if (isSupabaseConfigured()) {
-      return EMPTY_BOOKINGS;
-    }
-    const seeded = seedBookings();
-    const serialized = JSON.stringify(seeded);
-    window.localStorage.setItem(BOOKINGS_KEY, serialized);
-    bookingsCache = { raw: serialized, value: seeded };
-    return seeded;
-  }
-  if (areSame(bookingsCache, raw)) return bookingsCache.value;
-  const value = parseOrNull<Booking[]>(raw) ?? [];
-  bookingsCache = { raw, value };
-  return value;
+export function useArtists(): NailArtist[] {
+  useSupabaseHydration();
+  return useSyncExternalStore(
+    subscribe,
+    () => memArtists,
+    () => ARTISTS,
+  );
 }
+
+/* ---------------- Bookings ---------------- */
 
 export function useBookings(): Booking[] {
   useSupabaseHydration();
-  return useSyncExternalStore(subscribe, bookingsSnapshot, () => EMPTY_BOOKINGS);
+  return useSyncExternalStore(
+    subscribe,
+    () => memBookings,
+    () => EMPTY_BOOKINGS,
+  );
 }
 
-export function setBookings(next: Booking[]) {
-  window.localStorage.setItem(BOOKINGS_KEY, JSON.stringify(next));
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        await supabase.from("bookings").delete().neq("id", "");
-        if (next.length > 0) {
-          await supabase.from("bookings").insert(next);
-        }
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] setBookings sync error:", err);
-        setSyncState("error");
-      }
-    })();
-  }
-}
-
-export function addBooking(booking: Booking) {
-  const next = [...bookingsSnapshot(), booking];
-  window.localStorage.setItem(BOOKINGS_KEY, JSON.stringify(next));
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        const { error } = await supabase.from("bookings").insert(booking);
-        if (error) throw error;
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] addBooking error:", err);
-        setSyncState("error");
-      }
-    })();
-  }
-}
-
-/** Simpan booking baru: id, kode, dan created_at dibuat di sini (di luar render) */
-export function persistBooking(
+/** Simpan booking baru secara database-first via POST /api/bookings */
+export async function persistBooking(
   fields: Omit<Booking, "id" | "booking_code" | "created_at">,
-): Booking {
-  const alphabet = "0123456789ABCDEFGHJKMNPQRSTUVWXYZ";
-  let suffix = "";
-  for (let i = 0; i < 4; i++) {
-    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+): Promise<Booking> {
+  assertConfigured();
+  setSyncState("syncing");
+  try {
+    const res = await fetch("/api/bookings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    });
+    const data = (await res.json()) as { booking?: Booking; error?: string };
+    if (!res.ok || !data.booking) {
+      setSyncState("error");
+      throw new Error(data.error || "Gagal menyimpan booking.");
+    }
+    memBookings = [data.booking, ...memBookings];
+    setSyncState("synced");
+    return data.booking;
+  } catch (err) {
+    setSyncState("error");
+    throw err;
   }
-  const booking: Booking = {
-    ...fields,
-    id: `bk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    booking_code: `MNK-${suffix}`,
-    created_at: new Date().toISOString(),
-  };
-  addBooking(booking);
-  return booking;
 }
 
-/** Ubah status booking, kembalikan daftar terbaru */
-export function updateBookingStatus(
+/** Ubah status booking secara database-first via PATCH /api/bookings/[id] */
+export async function updateBookingStatus(
   id: string,
   status: Booking["status"],
-): Booking[] {
-  const next = bookingsSnapshot().map((b) =>
-    b.id === id ? { ...b, status } : b,
-  );
-  window.localStorage.setItem(BOOKINGS_KEY, JSON.stringify(next));
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        const { error } = await supabase
-          .from("bookings")
-          .update({ status })
-          .eq("id", id);
-        if (error) throw error;
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] updateBookingStatus error:", err);
-        setSyncState("error");
-      }
-    })();
+  opts?: { bookingCode?: string },
+): Promise<Booking[]> {
+  assertConfigured();
+  setSyncState("syncing");
+  try {
+    const res = await fetch(`/api/bookings/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, bookingCode: opts?.bookingCode }),
+    });
+    const data = (await res.json()) as { booking?: Booking; error?: string };
+    if (!res.ok || !data.booking) {
+      setSyncState("error");
+      throw new Error(data.error || "Gagal memperbarui status booking.");
+    }
+    memBookings = memBookings.map((b) => (b.id === id ? data.booking! : b));
+    setSyncState("synced");
+    return memBookings;
+  } catch (err) {
+    setSyncState("error");
+    throw err;
   }
-
-  return next;
 }
 
-export function findBookings(query: string): Booking[] {
-  const q = query.trim().toLowerCase();
+/** Cari booking langsung di PostgreSQL */
+export async function searchBookings(query: string): Promise<Booking[]> {
+  const q = query.trim();
   if (!q) return [];
-  const digits = q.replace(/\D/g, "");
-  return bookingsSnapshot().filter(
-    (b) =>
-      b.booking_code.toLowerCase() === q ||
-      (digits.length > 0 &&
-        b.customer_phone.replace(/\D/g, "").endsWith(digits)),
-  );
+  assertConfigured();
+
+  const res = await fetch(`/api/bookings?query=${encodeURIComponent(q)}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error("Gagal mencari data booking.");
+  }
+  const data = (await res.json()) as { bookings?: Booking[] };
+  return data.bookings ?? [];
 }
 
 /* ---------------- Blocked slots ---------------- */
 
-const EMPTY_BLOCKED: BlockedSlot[] = [];
-let blockedCache: { raw: string | null; value: BlockedSlot[] } | null = null;
-
-function blockedSnapshot(): BlockedSlot[] {
-  if (typeof window === "undefined") return EMPTY_BLOCKED;
-  const raw = window.localStorage.getItem(BLOCKED_KEY);
-  if (blockedCache && blockedCache.raw === raw) {
-    return blockedCache.value;
-  }
-  const value = parseOrNull<BlockedSlot[]>(raw) ?? [];
-  blockedCache = { raw, value };
-  return value;
-}
-
 export function useBlockedSlots(): BlockedSlot[] {
   useSupabaseHydration();
-  return useSyncExternalStore(subscribe, blockedSnapshot, () => EMPTY_BLOCKED);
+  return useSyncExternalStore(
+    subscribe,
+    () => memBlocked,
+    () => EMPTY_BLOCKED,
+  );
 }
 
-export function setBlockedSlots(next: BlockedSlot[]) {
-  window.localStorage.setItem(BLOCKED_KEY, JSON.stringify(next));
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        await supabase.from("blocked_slots").delete().neq("id", "");
-        if (next.length > 0) {
-          await supabase.from("blocked_slots").insert(next);
-        }
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] setBlockedSlots error:", err);
-        setSyncState("error");
-      }
-    })();
+export async function addBlockedSlot(
+  entry: Omit<BlockedSlot, "id">,
+): Promise<BlockedSlot> {
+  assertConfigured();
+  setSyncState("syncing");
+  try {
+    const res = await fetch("/api/blocked-slots", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(entry),
+    });
+    const data = (await res.json()) as {
+      blockedSlot?: BlockedSlot;
+      error?: string;
+    };
+    if (!res.ok || !data.blockedSlot) {
+      setSyncState("error");
+      throw new Error(data.error || "Gagal memblokir slot.");
+    }
+    memBlocked = [...memBlocked, data.blockedSlot];
+    setSyncState("synced");
+    return data.blockedSlot;
+  } catch (err) {
+    setSyncState("error");
+    throw err;
   }
 }
 
-export function addBlockedSlot(entry: Omit<BlockedSlot, "id">) {
-  const row: BlockedSlot = {
-    ...entry,
-    id: `blk-${Math.random().toString(36).slice(2, 8)}`,
-  };
-  const next = [...blockedSnapshot(), row];
-  window.localStorage.setItem(BLOCKED_KEY, JSON.stringify(next));
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        const { error } = await supabase.from("blocked_slots").insert(row);
-        if (error) throw error;
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] addBlockedSlot error:", err);
-        setSyncState("error");
-      }
-    })();
+export async function removeBlockedSlot(id: string): Promise<void> {
+  assertConfigured();
+  setSyncState("syncing");
+  try {
+    const res = await fetch(
+      `/api/blocked-slots?id=${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setSyncState("error");
+      throw new Error(data.error || "Gagal membuka blokir slot.");
+    }
+    memBlocked = memBlocked.filter((b) => b.id !== id);
+    setSyncState("synced");
+  } catch (err) {
+    setSyncState("error");
+    throw err;
   }
 }
 
-export function removeBlockedSlot(id: string) {
-  const next = blockedSnapshot().filter((b) => b.id !== id);
-  window.localStorage.setItem(BLOCKED_KEY, JSON.stringify(next));
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        const { error } = await supabase
-          .from("blocked_slots")
-          .delete()
-          .eq("id", id);
-        if (error) throw error;
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] removeBlockedSlot error:", err);
-        setSyncState("error");
-      }
-    })();
-  }
-}
-
-/* ---------------- Booking draft (resume wizard) ---------------- */
+/* ---------------- Booking draft (pure client wizard resume) ---------------- */
 
 const EMPTY_DRAFT: BookingDraft = {};
 let draftCache: { raw: string | null; value: BookingDraft } | null = null;
@@ -374,95 +343,38 @@ export function clearDraft() {
   emit();
 }
 
-/* ---------------- Override layanan (dari admin) ---------------- */
+/* ---------------- Services (katalog layanan) ---------------- */
 
-let servicesCache: { raw: string | null; value: Service[] | null } | null = null;
-
-function servicesSnapshot(): Service[] | null {
-  if (typeof window === "undefined") return null;
-  const raw = window.localStorage.getItem(SERVICES_KEY);
-  if (servicesCache && servicesCache.raw === raw) {
-    return servicesCache.value;
-  }
-  const value = parseOrNull<Service[]>(raw);
-  servicesCache = { raw, value };
-  return value;
-}
-
-/** Override layanan yang diubah admin — null kalau belum ada perubahan */
 export function useServiceOverride(): Service[] | null {
   useSupabaseHydration();
-  return useSyncExternalStore(subscribe, servicesSnapshot, () => null);
+  return useSyncExternalStore(
+    subscribe,
+    () => memServices,
+    () => SERVICES,
+  );
 }
 
-export function saveServiceOverride(list: Service[]) {
-  window.localStorage.setItem(SERVICES_KEY, JSON.stringify(list));
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        const payload = list.map((s, idx) => ({
-          id: s.id,
-          name: s.name,
-          category: s.category,
-          price: s.price,
-          duration_minutes: s.duration_minutes,
-          description: s.description,
-          swatch: s.swatch,
-          image_url: s.image_url ?? null,
-          sort_order: idx + 1,
-        }));
-        const { error } = await supabase
-          .from("services")
-          .upsert(payload, { onConflict: "id" });
-        if (error) throw error;
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] saveServiceOverride error:", err);
-        setSyncState("error");
-      }
-    })();
+export async function saveServiceOverride(list: Service[]): Promise<void> {
+  assertConfigured();
+  setSyncState("syncing");
+  try {
+    const res = await fetch("/api/services", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ services: list }),
+    });
+    const data = (await res.json()) as {
+      services?: Service[];
+      error?: string;
+    };
+    if (!res.ok) {
+      setSyncState("error");
+      throw new Error(data.error || "Gagal menyimpan layanan.");
+    }
+    memServices = data.services ?? list;
+    setSyncState("synced");
+  } catch (err) {
+    setSyncState("error");
+    throw err;
   }
-}
-
-export function clearServiceOverride() {
-  window.localStorage.removeItem(SERVICES_KEY);
-  emit();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    void (async () => {
-      try {
-        setSyncState("syncing");
-        const payload = SERVICES.map((s, idx) => ({
-          id: s.id,
-          name: s.name,
-          category: s.category,
-          price: s.price,
-          duration_minutes: s.duration_minutes,
-          description: s.description,
-          swatch: s.swatch,
-          image_url: s.image_url ?? null,
-          sort_order: idx + 1,
-        }));
-        await supabase.from("services").upsert(payload, { onConflict: "id" });
-        setSyncState("synced");
-      } catch (err) {
-        console.error("[supabase] clearServiceOverride error:", err);
-        setSyncState("error");
-      }
-    })();
-  }
-}
-
-export function newBookingCode(): string {
-  const alphabet = "0123456789ABCDEFGHJKMNPQRSTUVWXYZ";
-  let suffix = "";
-  for (let i = 0; i < 4; i++) {
-    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
-  }
-  return `MNK-${suffix}`;
 }

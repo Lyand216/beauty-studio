@@ -74,8 +74,9 @@ create index if not exists idx_blocked_slots_date on public.blocked_slots (date)
 
 -- ============================================================
 -- Row Level Security (RLS)
--- Demo-friendly policies so the Next.js anon client can read/write
--- while you can tighten admin/artist policies with Supabase Auth later.
+-- Default server-accessible policies for Next.js Route Handlers.
+-- For locked-down production, uncomment the PRODUCTION RLS LOCKDOWN
+-- block at the bottom after setting SUPABASE_SERVICE_ROLE_KEY.
 -- ============================================================
 alter table public.services enable row level security;
 alter table public.artists enable row level security;
@@ -92,7 +93,8 @@ drop policy if exists "Public read services" on public.services;
 create policy "Public read services" on public.services for select using (true);
 
 drop policy if exists "Public write services (demo)" on public.services;
-create policy "Public write services (demo)" on public.services for all using (true) with check (true);
+drop policy if exists "Manage services policy" on public.services;
+create policy "Manage services policy" on public.services for all using (true) with check (true);
 
 drop policy if exists "Public read artists" on public.artists;
 create policy "Public read artists" on public.artists for select using (true);
@@ -104,13 +106,16 @@ drop policy if exists "Public insert bookings" on public.bookings;
 create policy "Public insert bookings" on public.bookings for insert with check (true);
 
 drop policy if exists "Public update bookings (demo)" on public.bookings;
-create policy "Public update bookings (demo)" on public.bookings for update using (true) with check (true);
+drop policy if exists "Update bookings policy" on public.bookings;
+create policy "Update bookings policy" on public.bookings for update using (true) with check (true);
 
 drop policy if exists "Public delete bookings (demo)" on public.bookings;
-create policy "Public delete bookings (demo)" on public.bookings for delete using (true);
+drop policy if exists "Delete bookings policy" on public.bookings;
+create policy "Delete bookings policy" on public.bookings for delete using (true);
 
 drop policy if exists "Public access blocked_slots (demo)" on public.blocked_slots;
-create policy "Public access blocked_slots (demo)" on public.blocked_slots for all using (true) with check (true);
+drop policy if exists "Manage blocked_slots policy" on public.blocked_slots;
+create policy "Manage blocked_slots policy" on public.blocked_slots for all using (true) with check (true);
 
 -- ============================================================
 -- Seed Initial Catalog & Artists
@@ -171,3 +176,197 @@ begin
     with check (bucket_id = 'design-references');
 exception when duplicate_object then null;
 end $$;
+
+-- ============================================================
+-- 5. Payments table (Midtrans transaction audit log)
+-- ============================================================
+create table if not exists public.payments (
+  id text primary key,
+  booking_id text not null references public.bookings(id) on delete cascade,
+  provider text not null default 'midtrans',
+  provider_order_id text not null unique,
+  transaction_id text,
+  amount integer not null check (amount >= 0),
+  payment_type text,
+  transaction_status text not null default 'pending',
+  fraud_status text,
+  snap_token text,
+  redirect_url text,
+  raw_payload jsonb,
+  paid_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_payments_booking_id on public.payments (booking_id);
+
+alter table public.payments enable row level security;
+grant select, insert, update, delete on table public.payments to anon, authenticated;
+
+drop policy if exists "Public access payments (demo)" on public.payments;
+drop policy if exists "Manage payments policy" on public.payments;
+create policy "Manage payments policy" on public.payments for all using (true) with check (true);
+
+-- ============================================================
+-- 5b. Staff Accounts & RBAC (Supabase Auth Role Mapping)
+-- ============================================================
+create table if not exists public.staff_accounts (
+  id text primary key,
+  auth_user_id uuid unique references auth.users(id) on delete set null,
+  email text not null unique,
+  full_name text not null,
+  role text not null check (role in ('owner', 'admin', 'artist')),
+  artist_id text references public.artists(id) on delete set null,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_staff_accounts_email on public.staff_accounts (lower(email));
+
+alter table public.staff_accounts enable row level security;
+grant select on table public.staff_accounts to authenticated;
+
+drop policy if exists "Staff read own account" on public.staff_accounts;
+create policy "Staff read own account" on public.staff_accounts
+  for select to authenticated
+  using (
+    auth.uid() = auth_user_id
+    or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
+
+insert into public.staff_accounts (id, email, full_name, role, artist_id, is_active)
+values
+  ('staff-owner', 'owner@beautystudio.id', 'Studio Owner', 'owner', null, true),
+  ('staff-admin', 'admin@beautystudio.id', 'Studio Admin', 'admin', null, true),
+  ('staff-larissa', 'larissa@beautystudio.id', 'Larissa Prameswari', 'artist', 'art-larissa', true),
+  ('staff-nabila', 'nabila@beautystudio.id', 'Nabila Rahma', 'artist', 'art-nabila', true),
+  ('staff-chika', 'chika@beautystudio.id', 'Chika Ayu', 'artist', 'art-chika', true)
+on conflict (id) do update set
+  email = excluded.email,
+  full_name = excluded.full_name,
+  role = excluded.role,
+  artist_id = excluded.artist_id,
+  is_active = excluded.is_active;
+
+-- ============================================================
+-- 6. Atomic Booking RPC (Advisory Lock + Full Interval Overlap)
+-- ============================================================
+create or replace function public.create_booking_atomic(
+  p_id text,
+  p_booking_code text,
+  p_customer_name text,
+  p_customer_phone text,
+  p_customer_email text,
+  p_service_id text,
+  p_artist_id text,
+  p_booking_date date,
+  p_booking_time text,
+  p_custom_design_url text default null,
+  p_notes text default null
+)
+returns public.bookings
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_service_price integer;
+  v_service_dur integer;
+  v_new_start integer;
+  v_new_end integer;
+  v_dp_amount integer;
+  v_conflict boolean;
+  v_inserted public.bookings;
+begin
+  -- Serialize concurrent bookings for the same artist + date
+  perform pg_advisory_xact_lock(hashtext(p_artist_id || ':' || p_booking_date::text));
+
+  select price, duration_minutes
+    into v_service_price, v_service_dur
+  from public.services
+  where id = p_service_id;
+
+  if not found then
+    raise exception 'SERVICE_NOT_FOUND' using errcode = 'P0002';
+  end if;
+
+  v_new_start := split_part(p_booking_time, ':', 1)::int * 60 + split_part(p_booking_time, ':', 2)::int;
+  v_new_end := v_new_start + coalesce(v_service_dur, 60);
+
+  -- Studio closes at 20:00 (1200 minutes)
+  if v_new_end > 1200 then
+    raise exception 'SLOT_CONFLICT' using errcode = 'P0001';
+  end if;
+
+  -- Check overlap against non-cancelled bookings using each booking's service duration
+  select exists (
+    select 1
+    from public.bookings b
+    left join public.services s on s.id = b.service_id
+    where b.artist_id = p_artist_id
+      and b.booking_date = p_booking_date
+      and b.status <> 'cancelled'
+      and (
+        (split_part(b.booking_time, ':', 1)::int * 60 + split_part(b.booking_time, ':', 2)::int) < v_new_end
+        and v_new_start < (
+          split_part(b.booking_time, ':', 1)::int * 60
+          + split_part(b.booking_time, ':', 2)::int
+          + coalesce(s.duration_minutes, 60)
+        )
+      )
+  ) into v_conflict;
+
+  if v_conflict then
+    raise exception 'SLOT_CONFLICT' using errcode = 'P0001';
+  end if;
+
+  -- Check overlap against blocked_slots (each blocked slot covers 60 minutes)
+  select exists (
+    select 1
+    from public.blocked_slots bs
+    where bs.date = p_booking_date
+      and (bs.artist_id = 'all' or bs.artist_id = p_artist_id)
+      and (
+        (split_part(bs.time_slot, ':', 1)::int * 60 + split_part(bs.time_slot, ':', 2)::int) < v_new_end
+        and v_new_start < (split_part(bs.time_slot, ':', 1)::int * 60 + split_part(bs.time_slot, ':', 2)::int + 60)
+      )
+  ) into v_conflict;
+
+  if v_conflict then
+    raise exception 'SLOT_CONFLICT' using errcode = 'P0001';
+  end if;
+
+  v_dp_amount := round(v_service_price * 0.4)::integer;
+
+  insert into public.bookings (
+    id, booking_code, customer_name, customer_phone, customer_email,
+    service_id, artist_id, booking_date, booking_time,
+    custom_design_url, status, total_price, dp_amount, notes
+  ) values (
+    p_id, p_booking_code, p_customer_name, p_customer_phone, p_customer_email,
+    p_service_id, p_artist_id, p_booking_date, p_booking_time,
+    p_custom_design_url, 'pending', v_service_price, v_dp_amount, p_notes
+  )
+  returning * into v_inserted;
+
+  return v_inserted;
+end;
+$$;
+
+-- ============================================================
+-- PRODUCTION RLS LOCKDOWN (Uncomment when SUPABASE_SERVICE_ROLE_KEY is set)
+-- Route Handlers use SUPABASE_SERVICE_ROLE_KEY (bypasses RLS safely on server).
+-- Revoke direct anon write access so clients cannot mutate data via browser console:
+--
+-- drop policy if exists "Manage services policy" on public.services;
+-- drop policy if exists "Public read bookings" on public.bookings;
+-- drop policy if exists "Public insert bookings" on public.bookings;
+-- drop policy if exists "Update bookings policy" on public.bookings;
+-- drop policy if exists "Delete bookings policy" on public.bookings;
+-- drop policy if exists "Manage blocked_slots policy" on public.blocked_slots;
+-- drop policy if exists "Manage payments policy" on public.payments;
+-- revoke insert, update, delete on table public.services from anon, authenticated;
+-- revoke select, insert, update, delete on table public.bookings from anon, authenticated;
+-- revoke insert, update, delete on table public.blocked_slots from anon, authenticated;
+-- revoke select, insert, update, delete on table public.payments from anon, authenticated;
+-- ============================================================

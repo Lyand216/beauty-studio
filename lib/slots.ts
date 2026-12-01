@@ -35,45 +35,53 @@ export function isStudioOpen(dateISO: string): boolean {
   return OPEN_DAYS.includes(new Date(y, m - 1, d).getDay());
 }
 
+const STUDIO_CLOSE_MINUTES = 20 * 60;
+
 /**
  * Buat ScheduleSlots murni dari data nyata:
- * artist × jam buka × bookings aktif (memblokir sepanjang durasi layanan)
- * + blocked_slots dari admin + hari tutup studio (Senin).
+ * artist × jam buka × bookings aktif (memeriksa irisan durasi layanan baru vs lama)
+ * + blocked_slots dari admin + jam tutup studio (20.00) + hari tutup studio (Senin).
  */
 export function buildSlots(
   dateISO: string,
   bookings: Booking[],
   blocked: BlockedSlot[],
   services: Service[] = SERVICES,
+  requestedDuration = 60,
+  artists: NailArtist[] = ARTISTS,
 ): ScheduleSlot[] {
   const isOpen = isStudioOpen(dateISO);
   const durationById = new Map(services.map((s) => [s.id, s.duration_minutes]));
+  const safeDuration = Math.max(15, requestedDuration);
   const slots: ScheduleSlot[] = [];
 
-  for (const artist of ARTISTS.filter((a) => a.is_active)) {
+  for (const artist of artists.filter((a) => a.is_active)) {
     for (const time of HOURS_SLOTS) {
+      const slotStart = toMinutes(time);
+      const slotEnd = slotStart + safeDuration;
+      const exceedsClosing = slotEnd > STUDIO_CLOSE_MINUTES;
+
       const booked = bookings.some((b) => {
         if (b.status === "cancelled") return false;
         if (b.booking_date !== dateISO || b.artist_id !== artist.id) return false;
         const dur = durationById.get(b.service_id) ?? 60;
-        const start = toMinutes(b.booking_time);
-        const end = start + dur;
-        const slotStart = toMinutes(time);
-        const slotEnd = slotStart + 60;
-        return start < slotEnd && slotStart < end;
+        const existingStart = toMinutes(b.booking_time);
+        const existingEnd = existingStart + dur;
+        return existingStart < slotEnd && slotStart < existingEnd;
       });
-      const blockedSlot = blocked.some(
-        (b) =>
-          b.date === dateISO &&
-          b.time_slot === time &&
-          (b.artist_id === "all" || b.artist_id === artist.id),
-      );
+      const blockedSlot = blocked.some((b) => {
+        if (b.date !== dateISO) return false;
+        if (b.artist_id !== "all" && b.artist_id !== artist.id) return false;
+        const blkStart = toMinutes(b.time_slot);
+        const blkEnd = blkStart + 60;
+        return blkStart < slotEnd && slotStart < blkEnd;
+      });
       slots.push({
         id: `slot-${artist.id}-${dateISO}-${time}`,
         artist_id: artist.id,
         date: dateISO,
         time_slot: time,
-        is_booked: !isOpen || booked || blockedSlot,
+        is_booked: !isOpen || exceedsClosing || booked || blockedSlot,
       });
     }
   }
@@ -86,8 +94,17 @@ export function availabilityFor(
   bookings: Booking[],
   blocked: BlockedSlot[],
   services: Service[] = SERVICES,
+  requestedDuration = 60,
+  artists: NailArtist[] = ARTISTS,
 ): Record<string, { free: number; anyArtist: NailArtist["id"] | null }> {
-  const slots = buildSlots(dateISO, bookings, blocked, services);
+  const slots = buildSlots(
+    dateISO,
+    bookings,
+    blocked,
+    services,
+    requestedDuration,
+    artists,
+  );
   const result: Record<
     string,
     { free: number; anyArtist: NailArtist["id"] | null }
@@ -109,8 +126,17 @@ export function freeArtistsAt(
   bookings: Booking[],
   blocked: BlockedSlot[],
   services: Service[] = SERVICES,
+  requestedDuration = 60,
+  artists: NailArtist[] = ARTISTS,
 ): string[] {
-  return buildSlots(dateISO, bookings, blocked, services)
+  return buildSlots(
+    dateISO,
+    bookings,
+    blocked,
+    services,
+    requestedDuration,
+    artists,
+  )
     .filter((s) => s.time_slot === time && !s.is_booked)
     .map((s) => s.artist_id);
 }
@@ -123,8 +149,16 @@ export function slotIsFree(
   bookings: Booking[],
   blocked: BlockedSlot[],
   services: Service[] = SERVICES,
+  requestedDuration = 60,
+  artists: NailArtist[] = ARTISTS,
 ): boolean {
-  return freeArtistsAt(dateISO, time, bookings, blocked, services).includes(
-    artistId,
-  );
+  return freeArtistsAt(
+    dateISO,
+    time,
+    bookings,
+    blocked,
+    services,
+    requestedDuration,
+    artists,
+  ).includes(artistId);
 }

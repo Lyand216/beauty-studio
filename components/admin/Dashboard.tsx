@@ -1,19 +1,30 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
-import { Ban, Database, Lock, LogOut, Pencil, Plus, Trash2, X } from "lucide-react";
-import { ARTISTS, SERVICES, seedBookings } from "@/lib/data";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import {
+  Ban,
+  Database,
+  Lock,
+  LogOut,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { SERVICES } from "@/lib/data";
 import { dateLabel, dateLong, rupiah, timeLabel, toISODate } from "@/lib/format";
 import { buildSlots, upcomingDates } from "@/lib/slots";
 import {
   addBlockedSlot,
-  clearServiceOverride,
+  refreshStore,
   removeBlockedSlot,
   saveServiceOverride,
-  setBlockedSlots,
-  setBookings,
   updateBookingStatus,
+  useArtists,
   useBlockedSlots,
   useBookings,
   useServiceOverride,
@@ -31,8 +42,6 @@ import { cn } from "@/lib/utils";
 import { StatusBadge, STATUS_LABELS } from "@/components/StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-const ADMIN_CODE = "beauty2026";
-
 const NEXT_STATUS: Partial<Record<BookingStatus, BookingStatus[]>> = {
   pending: ["confirmed", "cancelled"],
   confirmed: ["completed", "cancelled"],
@@ -48,15 +57,22 @@ const TRANSITION_ACTION: Record<
   cancelled: {},
 };
 
+interface AdminIdentity {
+  email: string;
+  name: string;
+  role: "owner" | "admin";
+}
+
 export function AdminDashboard() {
-  const [gateGranted, setGateGranted] = useState(false);
-  const [code, setCode] = useState("");
-  const [gateError, setGateError] = useState("");
+  const router = useRouter();
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [sessionUser, setSessionUser] = useState<AdminIdentity | null>(null);
 
   const bookings = useBookings();
   const blocked = useBlockedSlots();
   const serviceOverride = useServiceOverride();
   const services = serviceOverride ?? SERVICES;
+  const artists = useArtists();
   const storageMode = useStorageMode();
   const syncStatus = useSyncStatus();
 
@@ -75,16 +91,42 @@ export function AdminDashboard() {
   const [flash, setFlash] = useState("");
 
   const mounted = useMounted();
-  const authorized =
-    gateGranted ||
-    (mounted && window.sessionStorage.getItem("beauty.admin") === "1");
+
+  useEffect(() => {
+    let cancelled = false;
+    async function checkSession() {
+      try {
+        const res = await fetch("/api/auth/admin", { cache: "no-store" });
+        const data = (await res.json()) as {
+          authenticated?: boolean;
+          user?: AdminIdentity | null;
+        };
+        if (!cancelled) {
+          if (data.authenticated && data.user) {
+            setSessionUser(data.user);
+            void refreshStore();
+          } else {
+            setSessionUser(null);
+          }
+        }
+      } catch {
+        if (!cancelled) setSessionUser(null);
+      } finally {
+        if (!cancelled) setCheckingAuth(false);
+      }
+    }
+    void checkSession();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function requireFlash(msg: string) {
     setFlash(msg);
-    window.setTimeout(() => setFlash(""), 2500);
+    window.setTimeout(() => setFlash(""), 3000);
   }
 
-  if (!mounted) {
+  if (!mounted || checkingAuth) {
     return (
       <div className="mt-6 h-40 animate-pulse rounded-2xl bg-mist" aria-hidden="true" />
     );
@@ -94,61 +136,33 @@ export function AdminDashboard() {
   const dates = upcomingDates(14);
   const activeDate = dateFilter || today;
 
-  /* ---------- Gerbang demo ---------- */
-  if (!authorized) {
+  async function handleAdminLogout() {
+    await fetch("/api/auth/admin", { method: "DELETE" });
+    setSessionUser(null);
+    await refreshStore();
+    router.push("/admin/login");
+  }
+
+  /* ---------- Gerbang autentikasi pengelola ---------- */
+  if (!sessionUser) {
     return (
-      <div className="mt-8 max-w-sm rounded-3xl border border-line bg-surface p-6 shadow-xs">
-        <span className="flex size-10 items-center justify-center rounded-xl bg-mist text-cobalt">
-          <Lock size={18} aria-hidden="true" />
+      <div className="mt-8 max-w-md rounded-3xl border border-dashed border-line bg-surface p-8 text-center">
+        <span className="mx-auto flex size-11 items-center justify-center rounded-xl bg-mist text-cobalt">
+          <Lock size={19} aria-hidden="true" />
         </span>
         <h2 className="mt-4 font-display text-2xl font-semibold text-navy">
-          Area pengelola
+          Akses Pengelola Diperlukan
         </h2>
-        <p className="mt-1 text-pretty text-sm text-navy/65">
-          Dashboard internal pengelola studio. Masukkan kode akses untuk masuk.
+        <p className="mt-1.5 text-pretty text-sm text-navy/65">
+          Masuk dengan akun Owner atau Admin yang terdaftar untuk mengelola
+          reservasi, jadwal, dan katalog layanan.
         </p>
-        <form
-          className="mt-5 flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (code.trim() === ADMIN_CODE) {
-              window.sessionStorage.setItem("beauty.admin", "1");
-              setGateGranted(true);
-            } else {
-              setGateError("Kode salah. Coba lagi.");
-            }
-          }}
+        <Link
+          href="/admin/login"
+          className="mt-5 inline-flex items-center justify-center rounded-full bg-cobalt px-6 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep"
         >
-          <label htmlFor="kode-admin" className="sr-only">
-            Kode akses demo
-          </label>
-          <input
-            id="kode-admin"
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value);
-              setGateError("");
-            }}
-            aria-invalid={Boolean(gateError)}
-            aria-describedby={gateError ? "gate-err" : undefined}
-            className="w-full rounded-xl border border-line bg-porcelain px-3.5 py-2.5 font-mono text-sm text-navy focus:border-cobalt focus:bg-surface"
-            placeholder="Kode demo"
-          />
-          <button
-            type="submit"
-            className="shrink-0 rounded-xl bg-cobalt px-4 py-2.5 text-sm font-semibold text-surface transition-colors hover:bg-cobalt-deep"
-          >
-            Masuk
-          </button>
-        </form>
-        {gateError && (
-          <p id="gate-err" role="alert" className="mt-2 text-xs font-medium text-plum">
-            {gateError}
-          </p>
-        )}
-        <p className="mt-3 font-mono text-[11px] text-navy/50">
-          Kode akses demo: {ADMIN_CODE}
-        </p>
+          Masuk ke Portal Pengelola
+        </Link>
       </div>
     );
   }
@@ -161,7 +175,7 @@ export function AdminDashboard() {
       (sum, b) => sum + (b.status === "completed" ? b.total_price : b.dp_amount),
       0,
     );
-  const slotsToday = buildSlots(activeDate, bookings, blocked, services);
+  const slotsToday = buildSlots(activeDate, bookings, blocked, services, 60, artists);
   const filledSlots = slotsToday.filter((s) => s.is_booked).length;
   const pendingCount = bookings.filter((b) => b.status === "pending").length;
 
@@ -171,26 +185,58 @@ export function AdminDashboard() {
     .filter((b) => b.booking_date === activeDate)
     .sort((a, b) => a.booking_time.localeCompare(b.booking_time));
 
-  function setStatus(id: string, status: BookingStatus) {
-    updateBookingStatus(id, status);
-    requireFlash(`Booking diperbarui ke "${STATUS_LABELS[status]}"`);
+  async function setStatus(id: string, status: BookingStatus) {
+    try {
+      await updateBookingStatus(id, status);
+      requireFlash(`Booking diperbarui ke "${STATUS_LABELS[status]}"`);
+    } catch (err) {
+      requireFlash(
+        err instanceof Error ? err.message : "Gagal memperbarui status booking.",
+      );
+    }
   }
 
-  function addBlocked() {
+  async function addBlocked() {
     const chosenDate = blockDate || dates[0];
     if (!chosenDate || !blockTime) return;
-    addBlockedSlot({
-      artist_id: blockArtist,
-      date: chosenDate,
-      time_slot: blockTime,
-      reason: "Diblokir pengelola",
-    });
-    setBlockTime("");
-    requireFlash("Slot diblokir.");
+    try {
+      await addBlockedSlot({
+        artist_id: blockArtist,
+        date: chosenDate,
+        time_slot: blockTime,
+        reason: "Diblokir pengelola",
+      });
+      setBlockTime("");
+      requireFlash("Slot diblokir.");
+    } catch (err) {
+      requireFlash(
+        err instanceof Error ? err.message : "Gagal memblokir slot.",
+      );
+    }
   }
 
-  function saveService(next: Service[]) {
-    saveServiceOverride(next);
+  async function handleUnblock(id: string) {
+    try {
+      await removeBlockedSlot(id);
+      requireFlash("Blokir slot dibuka.");
+    } catch (err) {
+      requireFlash(
+        err instanceof Error ? err.message : "Gagal membuka blokir slot.",
+      );
+    }
+  }
+
+  async function saveService(next: Service[], successMsg: string) {
+    try {
+      await saveServiceOverride(next);
+      requireFlash(successMsg);
+      return true;
+    } catch (err) {
+      requireFlash(
+        err instanceof Error ? err.message : "Gagal menyimpan layanan.",
+      );
+      return false;
+    }
   }
 
   return (
@@ -205,31 +251,42 @@ export function AdminDashboard() {
           />
           {storageMode === "supabase" ? (
             <span className="font-medium text-navy">
-              Supabase PostgreSQL aktif{" "}
+              Database-First · Supabase PostgreSQL{" "}
               <span className="font-mono text-navy/55">({syncStatus})</span>
             </span>
           ) : (
-            <span className="text-navy/75">
-              <strong className="font-semibold text-navy">Local Demo Mode</strong>{" "}
-              — isi <code className="font-mono text-cobalt">.env.local</code>{" "}
-              (lihat <code className="font-mono">.env.example</code> &{" "}
-              <code className="font-mono">supabase/schema.sql</code>) untuk sync
-              PostgreSQL.
+            <span className="font-medium text-plum">
+              Supabase belum dikonfigurasi — periksa environment variables.
             </span>
           )}
+          <span className="hidden rounded-full bg-mist px-2.5 py-0.5 font-mono text-[11px] uppercase tracking-wider text-cobalt sm:inline-flex">
+            {sessionUser.role} · {sessionUser.email}
+          </span>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            window.sessionStorage.removeItem("beauty.admin");
-            setGateGranted(false);
-            setCode("");
-          }}
-          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-porcelain px-3 py-1.5 text-xs font-medium text-navy transition-colors hover:bg-mist"
-        >
-          <LogOut size={13} aria-hidden="true" />
-          Keluar
-        </button>
+        <div className="flex items-center gap-2">
+          {storageMode === "supabase" && (
+            <button
+              type="button"
+              onClick={() => void refreshStore()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-porcelain px-3 py-1.5 text-xs font-medium text-navy transition-colors hover:bg-mist"
+            >
+              <RefreshCw
+                size={12}
+                className={syncStatus === "syncing" ? "animate-spin" : ""}
+                aria-hidden="true"
+              />
+              Muat ulang
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleAdminLogout()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-porcelain px-3 py-1.5 text-xs font-medium text-navy transition-colors hover:bg-mist"
+          >
+            <LogOut size={13} aria-hidden="true" />
+            Keluar
+          </button>
+        </div>
       </div>
 
       {flash && (
@@ -306,7 +363,7 @@ export function AdminDashboard() {
               className="rounded-xl border border-line bg-surface px-3 py-1.5 text-navy"
             >
               <option value="all">Semua stilis</option>
-              {ARTISTS.map((a) => (
+              {artists.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
                 </option>
@@ -362,7 +419,7 @@ export function AdminDashboard() {
                     </p>
                     <p className="mt-0.5 text-xs text-navy/65">
                       {svc?.name} ·{" "}
-                      {ARTISTS.find((a) => a.id === b.artist_id)?.name} ·{" "}
+                      {artists.find((a) => a.id === b.artist_id)?.name} ·{" "}
                       <span className="font-mono">{b.booking_code}</span> ·{" "}
                       <span className="font-mono">{b.customer_phone}</span>
                     </p>
@@ -397,7 +454,7 @@ export function AdminDashboard() {
                       <button
                         key={nextStatus}
                         type="button"
-                        onClick={() => setStatus(b.id, nextStatus)}
+                        onClick={() => void setStatus(b.id, nextStatus)}
                         className={cn(
                           "rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-150",
                           nextStatus === "cancelled"
@@ -429,7 +486,7 @@ export function AdminDashboard() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            addBlocked();
+            void addBlocked();
           }}
           className="mt-4 grid gap-3 rounded-2xl border border-line bg-surface p-5 sm:flex sm:flex-wrap sm:items-end"
         >
@@ -482,7 +539,7 @@ export function AdminDashboard() {
               className="mt-1 w-full rounded-xl border border-line bg-porcelain px-3 py-2 text-sm text-navy sm:w-auto"
             >
               <option value="all">Semua stilis</option>
-              {ARTISTS.map((a) => (
+              {artists.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
                 </option>
@@ -511,12 +568,12 @@ export function AdminDashboard() {
                   {dateLabel(b.date)} · {timeLabel(b.time_slot)} ·{" "}
                   {b.artist_id === "all"
                     ? "semua stilis"
-                    : ARTISTS.find((a) => a.id === b.artist_id)?.name}
+                    : artists.find((a) => a.id === b.artist_id)?.name}
                 </span>
                 <button
                   type="button"
                   aria-label={`Buka blokir ${b.time_slot} pada ${b.date}`}
-                  onClick={() => removeBlockedSlot(b.id)}
+                  onClick={() => void handleUnblock(b.id)}
                   className="rounded-full p-1 text-navy/50 hover:bg-mist hover:text-navy"
                 >
                   <X size={12} aria-hidden="true" />
@@ -572,10 +629,9 @@ export function AdminDashboard() {
                   swatch: editForm.swatch || "#8C2D52",
                   image_url: editForm.image_url || "/images/cat-gel-polish.jpg",
                 };
-                saveService([newService, ...services]);
+                void saveService([newService, ...services], "Layanan ditambahkan.");
                 setAdding(false);
                 setEditingId(null);
-                requireFlash("Layanan ditambahkan.");
               }}
             />
           </div>
@@ -595,7 +651,7 @@ export function AdminDashboard() {
                     onChange={setEditForm}
                     onCancel={() => setEditingId(null)}
                     onSubmit={() => {
-                      saveService(
+                      void saveService(
                         services.map((s) =>
                           s.id === svc.id
                             ? {
@@ -614,9 +670,9 @@ export function AdminDashboard() {
                               }
                             : s,
                         ),
+                        "Layanan disimpan.",
                       );
                       setEditingId(null);
-                      requireFlash("Layanan disimpan.");
                     }}
                   />
                 </li>
@@ -681,31 +737,15 @@ export function AdminDashboard() {
           confirmLabel="Hapus"
           onConfirm={() => {
             if (confirmDelete) {
-              saveService(services.filter((s) => s.id !== confirmDelete.id));
-              requireFlash("Layanan dihapus.");
+              void saveService(
+                services.filter((s) => s.id !== confirmDelete.id),
+                "Layanan dihapus.",
+              );
             }
             setConfirmDelete(null);
           }}
           onClose={() => setConfirmDelete(null)}
         />
-      </section>
-
-      <section aria-labelledby="reset" className="border-t border-line pt-6">
-        <h2 id="reset" className="sr-only">
-          Reset demo data
-        </h2>
-        <button
-          type="button"
-          onClick={() => {
-            setBookings(seedBookings());
-            setBlockedSlots([]);
-            clearServiceOverride();
-            requireFlash("Data demo dikembalikan seperti awal.");
-          }}
-          className="text-sm font-medium text-navy/55 underline underline-offset-4 hover:text-plum"
-        >
-          Reset data demo
-        </button>
       </section>
     </div>
   );
